@@ -104,6 +104,13 @@ body.dr-page {
   padding: 5px 12px;
   cursor: pointer;
 }
+.dr-page sup button[data-source-number] {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--hui-accent);
+  text-decoration: underline;
+}
 .dr-page button.primary {
   background: var(--hui-accent);
   color: var(--hui-on-accent);

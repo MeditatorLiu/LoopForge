@@ -190,15 +190,20 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 				return
 			}
 			if c.Query("render") == "1" {
-				rendered := make([]string, len(v.Sections))
-				for i, sec := range v.Sections {
-					rendered[i] = docreport.Preview(sec.Body).HTML
+				var rendered, references []string
+				if v.Released {
+					rendered, references = docreport.ReleasePreview(v.Sections, v.Sources)
+				} else {
+					for _, sec := range v.Sections {
+						rendered = append(rendered, docreport.Preview(sec.Body).HTML)
+					}
 				}
 				c.JSON(200, struct {
 					repo.DocReportSnapshot
 					Rendered            []string `json:"rendered"`
+					References          []string `json:"references,omitempty"`
 					WordExportAvailable bool     `json:"wordExportAvailable,omitempty"`
-				}{v, rendered, v.Released && reportWordAvailable()})
+				}{v, rendered, references, v.Released && reportWordAvailable()})
 				return
 			}
 		case repo.DocReportDownload:

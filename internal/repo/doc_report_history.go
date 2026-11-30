@@ -175,16 +175,6 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 		// Convert the authorized, frozen snapshot after this transaction closes.
 		return s, nil
 	}
-	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, s.SourceLabels())
+	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, s.Sources)
 	return DocReportDownload{Name: w.report.ID + "-" + s.Label + "." + q.Format, Mime: mime, Data: []byte(data)}, nil
-}
-
-func (s DocReportSnapshot) SourceLabels() map[string]string {
-	labels := map[string]string{}
-	for _, sec := range s.Sections {
-		for _, source := range s.Sources[sec.ID] {
-			labels[source.Marker] = source.Title
-		}
-	}
-	return labels
 }

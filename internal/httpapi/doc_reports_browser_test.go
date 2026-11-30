@@ -36,8 +36,10 @@ func runReportBrowser(t *testing.T, spec string) {
 	if os.Getenv("DOC_REPORT_BROWSER_TEST") != "1" {
 		t.Skip("set DOC_REPORT_BROWSER_TEST=1 to run local API and browser checks")
 	}
-	if ai {
+	if ai || spec == "07-report-word.spec.mjs" {
 		setDocReportAIForTest(t, syntheticReportAI)
+	}
+	if ai {
 		t.Setenv("DOC_REPORT_SYNTHETIC_AI", "1")
 		upstream := httptest.NewServer(&fakeKB{})
 		defer upstream.Close()

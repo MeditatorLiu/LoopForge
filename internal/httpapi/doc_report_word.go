@@ -49,7 +49,7 @@ func sendReportWord(c *gin.Context, s repo.DocReportSnapshot) {
 	cmd := exec.CommandContext(ctx, path, "--sandbox", "--data-dir", dir, "--from=html", "--to=docx")
 	cmd.Dir = dir
 	cmd.Env = []string{"HOME=" + dir, "LANG=C.UTF-8", "TZ=UTC", "SOURCE_DATE_EPOCH=" + strconv.FormatInt(s.CreatedAt.Unix(), 10)}
-	cmd.Stdin = strings.NewReader(docreport.WordHTML(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Sections, s.SourceLabels()))
+	cmd.Stdin = strings.NewReader(docreport.WordHTML(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Sections, s.Sources))
 	data, err := cmd.Output()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {

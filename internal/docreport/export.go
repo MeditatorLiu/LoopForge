@@ -19,7 +19,8 @@ func exportMarkdown(body string, cite func(string) string) string {
 	lines := strings.Split(ParseMarkdown(body).Markdown(), "\n")
 	inFence := false
 	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+		trim := strings.TrimSpace(line)
+		if (!inFence && strings.HasPrefix(trim, "```")) || (inFence && trim == "```") {
 			inFence = !inFence
 			continue
 		}
@@ -43,7 +44,7 @@ func exportMarkdown(body string, cite func(string) string) string {
 				}
 				out.WriteString(html.EscapeString(token))
 			default:
-				out.WriteString(html.EscapeString(token))
+				out.WriteString(citeInEmphasis(html.EscapeString(token), cite))
 			}
 			last = m[1]
 		}
@@ -56,29 +57,67 @@ func exportMarkdown(body string, cite func(string) string) string {
 func Export(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string) (string, string) {
 	return ExportWithSources(title, label, at, writers, reviewers, official, sections, format, nil)
 }
-func sourceLabel(id string, labels map[string]string) string {
-	if v := strings.Join(strings.Fields(labels[id]), " "); v != "" {
-		return v + " · " + id
-	}
-	return id
+
+// Number sources in order of use, resolving each marker against its own section
+// of the frozen snapshot. Different bindings can issue the same marker.
+type citationKey struct{ kind, binding, ref, marker string }
+
+type citationIndex struct {
+	numbers map[citationKey]int
+	labels  []string
 }
 
-func ExportWithSources(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string, labels map[string]string) (string, string) {
-	var out strings.Builder
-	var sources []string
-	indices := map[string]int{}
-	footnote := func(id string, htmlFormat bool) string {
-		i := indices[id]
-		if i == 0 {
-			sources = append(sources, id)
-			i = len(sources)
-			indices[id] = i
-		}
-		if htmlFormat {
-			return fmt.Sprintf(`<sup><a href="#source-%d">[%d]</a></sup>`, i, i)
-		}
-		return fmt.Sprintf("[^%d]", i)
+func (refs *citationIndex) section(sources []Source, format string, official bool) func(string) string {
+	known := make(map[string]Source, len(sources))
+	for _, s := range sources {
+		known[s.Marker] = s
 	}
+	return func(marker string) string {
+		s, ok := known[marker]
+		if !ok && official {
+			return "〔未核实来源 · " + marker + "〕"
+		}
+		key := citationKey{s.Kind, s.BindingID, s.Ref, marker}
+		number := refs.numbers[key]
+		if number == 0 {
+			label := marker
+			if title := strings.Join(strings.Fields(s.Title), " "); title != "" {
+				label = title + " · " + marker
+			}
+			refs.labels = append(refs.labels, label)
+			number = len(refs.labels)
+			if refs.numbers == nil {
+				refs.numbers = make(map[citationKey]int)
+			}
+			refs.numbers[key] = number
+		}
+		switch format {
+		case "md":
+			return fmt.Sprintf("[^%d]", number)
+		case "docx":
+			return fmt.Sprintf("<sup>[%d]</sup>", number)
+		case "preview":
+			return fmt.Sprintf(`<sup><button type="button" data-source-number="%d" aria-label="查看参考来源 %d">[%d]</button></sup>`, number, number, number)
+		default:
+			return fmt.Sprintf(`<sup><a href="#source-%d">[%d]</a></sup>`, number, number)
+		}
+	}
+}
+
+func ReleasePreview(sections []domain.DocReportSectionContent, sources map[string][]Source) ([]string, []string) {
+	var refs citationIndex
+	rendered := make([]string, len(sections))
+	for i, section := range sections {
+		doc := ParseMarkdown(section.Body)
+		doc.citation = refs.section(sources[section.ID], "preview", true)
+		rendered[i] = doc.HTML().HTML
+	}
+	return rendered, refs.labels
+}
+
+func ExportWithSources(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string, sources map[string][]Source) (string, string) {
+	var out strings.Builder
+	var refs citationIndex
 	date := at.UTC().Format(time.RFC3339)
 	meta := fmt.Sprintf("版本 %s · 编写 %s · 校审 %s · %s", label, writers, reviewers, date)
 	if format == "html" {
@@ -88,13 +127,13 @@ func ExportWithSources(title, label string, at time.Time, writers, reviewers str
 		}
 		for _, s := range sections {
 			doc := ParseMarkdown(s.Body)
-			doc.citation = func(id string) string { return footnote(id, true) }
+			doc.citation = refs.section(sources[s.ID], format, official)
 			fmt.Fprintf(&out, "<section><h2>%s</h2>%s</section>", html.EscapeString(s.Heading), doc.HTML().HTML)
 		}
-		if len(sources) > 0 {
+		if len(refs.labels) > 0 {
 			out.WriteString("<h2>参考来源</h2><ol>")
-			for i, id := range sources {
-				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(sourceLabel(id, labels)))
+			for i, label := range refs.labels {
+				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(label))
 			}
 			out.WriteString("</ol>")
 		}
@@ -106,12 +145,12 @@ func ExportWithSources(title, label string, at time.Time, writers, reviewers str
 	}
 	fmt.Fprintf(&out, "# %s\n\n%s\n", markdownLiteral(title), markdownLiteral(meta))
 	for _, s := range sections {
-		fmt.Fprintf(&out, "\n## %s\n\n%s\n", markdownLiteral(s.Heading), exportMarkdown(s.Body, func(id string) string { return footnote(id, false) }))
+		fmt.Fprintf(&out, "\n## %s\n\n%s\n", markdownLiteral(s.Heading), exportMarkdown(s.Body, refs.section(sources[s.ID], format, official)))
 	}
-	if len(sources) > 0 {
+	if len(refs.labels) > 0 {
 		out.WriteString("\n## 参考来源\n\n")
-		for i, id := range sources {
-			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;").Replace(sourceLabel(id, labels)))
+		for i, label := range refs.labels {
+			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;").Replace(label))
 		}
 	}
 	return out.String(), "text/markdown; charset=utf-8"

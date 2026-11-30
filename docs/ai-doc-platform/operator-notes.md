@@ -22,3 +22,15 @@
 在「查看正式版」中选择「下载可编辑 Word」。导出使用冻结的正文、来源、编写及校审署名和发布时间。文件支持标题层级、段落、列表、表格、引文和编号参考来源。链接地址以文字保留。交付范围为基础排版，模板套用和自动目录尚未实现。
 
 服务进程的 PATH 需可找到支持 `--sandbox` 和 DOCX 输出的 Pandoc，本机复验版本为 3.13。转换走本地标准输入和输出，每次使用独立空目录。缺少转换器时，页面显示配置提示，Markdown 和 HTML 仍可下载。
+
+## 正式版的参考来源
+
+正式版按正文首次引用的顺序编号。同一条冻结出处跨章复用同一编号。点击正文编号，或聚焦编号后按 Enter，可跳到本页「参考来源」中的对应条目。HTML、Markdown 和 Word 下载沿用相同编号。若旧版或手工标记在该章没有对应的冻结出处，正文显示「〔未核实来源 · 标记〕」。代码示例里的标记按原文显示。
+
+2026-12-01 本地 Chrome 复验使用两章合成报告和两份中文资料。预览、HTML 锚点、Markdown 脚注和下载的 DOCX 正文均得到 `[1] [2] [2] [1]`，来源清单与文件名、标记逐项一致。键盘跳转使第二条出处获得焦点并进入视口，期间记录到零个网络请求。另起草稿并改写后，v1 的完整快照响应逐字段一致。使用临时 SQLite、受控模型、本地 Pandoc 复跑：
+
+```sh
+DOC_REPORT_TEST_WORD=1 DOC_REPORT_BROWSER_TEST=1 \
+  E2E_CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  go test -count=1 -v ./internal/httpapi -run '^TestDocReportLocalWordBrowser$'
+```

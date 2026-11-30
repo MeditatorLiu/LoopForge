@@ -122,7 +122,7 @@ test('report team edits, returns and confirms an immutable release from the work
     await peer.getByLabel('确认按当前稿定稿', { exact: true }).check();
     await peer.getByRole('button', { name: '确认定稿' }).click();
     await peer.getByRole('link', { name: '查看正式版 v1' }).click();
-    await expect(peer.getByText('校审后的共同结论 [[cite:m1]]', { exact: true })).toBeVisible();
+    await expect(peer.getByText('校审后的共同结论 〔未核实来源 · m1〕', { exact: true })).toBeVisible();
     const credits = peer.locator('.release-credits');
     await expect(credits.locator('dd').nth(0)).toContainText(writer.name);
     await expect(credits.locator('dd').nth(1)).toContainText(reviewer.name);

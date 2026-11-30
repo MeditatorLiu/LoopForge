@@ -122,6 +122,21 @@ func ParseMarkdown(source string) Document {
 	flush()
 	return d
 }
+
+// The inline parser consumes an entire emphasis span. Resolve its citations
+// while keeping literal code examples and the already escaped text intact.
+func citeInEmphasis(escaped string, cite func(string) string) string {
+	if cite == nil {
+		return escaped
+	}
+	return citeToken.ReplaceAllStringFunc(escaped, func(token string) string {
+		if strings.HasPrefix(token, "[[cite:") {
+			return cite(token[7 : len(token)-2])
+		}
+		return token
+	})
+}
+
 func (d *Document) inline(s string) string {
 	if rawHTML.MatchString(s) {
 		d.warnings = append(d.warnings, "原始 HTML 按文字显示")
@@ -136,9 +151,9 @@ func (d *Document) inline(s string) string {
 		case idx[2] >= 0:
 			out.WriteString("<code>" + esc(1) + "</code>")
 		case idx[4] >= 0:
-			out.WriteString("<strong>" + esc(2) + "</strong>")
+			out.WriteString("<strong>" + citeInEmphasis(esc(2), d.citation) + "</strong>")
 		case idx[6] >= 0:
-			out.WriteString("<em>" + esc(3) + "</em>")
+			out.WriteString("<em>" + citeInEmphasis(esc(3), d.citation) + "</em>")
 		case idx[8] >= 0:
 			u, err := url.Parse(s[idx[10]:idx[11]])
 			if err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {

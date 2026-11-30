@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { api } from '../lib/api.mjs';
+import { readFile } from 'node:fs/promises';
+import { api, waitFor } from '../lib/api.mjs';
 import { cfg } from '../lib/env.mjs';
 import { reportTeam } from '../lib/doc-reports.mjs';
 
@@ -33,12 +34,41 @@ test('download the published Chinese report after the next draft changes', async
       '> 现场记录采用当地时间，汇总时统一核对日期。',
     ].join('\n\n'),
   });
+  const materialIds = [];
+  for (const title of ['采样记录', '交接记录']) {
+    const form = new FormData();
+    form.set('file', new Blob([title + '与现场一致。']), title + '.txt');
+    materialIds.push((await req(writer, 'POST', space + '/materials', form)).id);
+  }
+  data = await req(writer, 'POST', path + '/sections', {
+    heading: '交叉复核', baseStructureVersion: data.report.structureVersion,
+  });
+  const labels = [];
+  for (const [i, sec] of data.sections.entries()) {
+    const job = await req(writer, 'POST', path + '/ai/write', {
+      sectionId: sec.sectionId, mode: 'draft', materialIds,
+    }, 202);
+    const suggestion = '/api/doc-report-suggestions/' + job.suggestion.id;
+    const result = await waitFor('两份材料已就绪', async () => {
+      const row = await req(writer, 'GET', suggestion);
+      return row.status === 'pending' && row;
+    }, { timeoutMs: 8000, intervalMs: 100 });
+    const sources = materialIds.map((id) => result.sources.find((source) => source.ref === id));
+    const [a, b] = sources.map((source) => '[[cite:' + source.marker + ']]');
+    if (!i) labels.push(...sources.map((source) => source.title + ' · ' + source.marker));
+    await req(writer, 'POST', suggestion + '/decide', {
+      decision: 'accept', baseVersion: sec.version, placement: 'append',
+      finalText: i ? '**交叉确认' + b + '**，另见' + a : '采样计数' + a + '，交接计数' + b,
+    });
+  }
   await act(writer, 'submit');
   await act(reviewer, 'claim');
   await act(reviewer, 'complete_review');
   await act(writer, 'release', { expectedRevisionId: data.latestRevision.id });
+  const frozen = await req(reviewer, 'GET', path + '/revisions/v1');
   await act(writer, 'start_draft');
   await req(writer, 'PUT', section, { baseVersion: data.sections[0].version, body: '下一版尚未发布的文字' });
+  expect(await req(reviewer, 'GET', path + '/revisions/v1')).toEqual(frozen);
   const exportAt = (ref) => path + '/revisions/' + ref + '/export?format=docx';
   await req(outsider, 'GET', exportAt('v1'), undefined, 404);
   for (const ref of ['draft', 'rev-1'])
@@ -46,6 +76,47 @@ test('download the published Chinese report after the next draft changes', async
   const [name, value] = reviewer.cookie.split(';')[0].split('=');
   await page.context().addCookies([{ name, value, url: cfg.base }]);
   await page.goto(cfg.base + '/app/doc-reports.html#/r/' + data.report.id + '/v/v1');
+  const refs = page.getByRole('button', { name: /查看参考来源/ });
+  await expect(refs).toHaveText(['[1]', '[2]', '[2]', '[1]']);
+  const list = page.getByRole('heading', { name: '参考来源' }).locator('..').getByRole('listitem');
+  await expect(list).toHaveText(labels);
+  const jumpRequests = [];
+  const recordRequest = (r) => jumpRequests.push(r.url());
+  page.on('request', recordRequest);
+  await refs.nth(2).focus();
+  await page.keyboard.press('Enter');
+  await expect(list.nth(1)).toBeFocused();
+  await expect(list.nth(1)).toBeInViewport();
+  page.off('request', recordRequest);
+  expect(jumpRequests).toEqual([]);
+  await expect(page).toHaveURL(/\/v\/v1$/);
+  const unresolved = '〔未核实来源 · field_log〕';
+  await expect(page.locator('article').first()).toContainText(unresolved);
+  await page.screenshot({ path: info.outputPath('frozen-references.png'), fullPage: true });
+  for (const [format, name] of [['md', '下载 Markdown'], ['html', '下载打印版 HTML']]) {
+    const saved = info.outputPath('v1.' + format);
+    const pending = page.waitForEvent('download');
+    await page.getByRole('link', { name }).click();
+    await (await pending).saveAs(saved);
+    const text = await readFile(saved, 'utf8');
+    expect(text).toContain(unresolved);
+    expect(text).not.toContain('下一版尚未发布的文字');
+    if (format === 'md') {
+      expect(Array.from(text.matchAll(/\[\^(\d+)\](?!:)/g), (m) => m[1])).toEqual(['1', '2', '2', '1']);
+      expect(text.split('\n').filter((line) => /^\[\^\d+\]: /.test(line)))
+        .toEqual(labels.map((label, i) => '[^' + (i + 1) + ']: ' + label));
+    } else {
+      const html = await page.evaluate((text) => {
+        const doc = new DOMParser().parseFromString(text, 'text/html');
+        return {
+          markers: [...doc.querySelectorAll('sup a')].map((a) => a.getAttribute('href')),
+          labels: [...doc.querySelectorAll('li[id]')].map((li) => li.textContent),
+        };
+      }, text);
+      expect(html.markers).toEqual(['#source-1', '#source-2', '#source-2', '#source-1']);
+      expect(html.labels).toEqual(labels);
+    }
+  }
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '下载可编辑 Word' }).click();
   const file = await download;
@@ -64,7 +135,9 @@ test('download the published Chinese report after the next draft changes', async
     };
   }, xml);
   for (const expected of ['河流水质 / 月度报告', '本月完成三个断面', reviewer.name, writer.name,
-    'v1', '参考来源', 'field_log']) expect(body.text).toContain(expected);
+    'v1', '参考来源', unresolved, ...labels]) expect(body.text).toContain(expected);
+  expect(body.text.match(/\[\d+\]/g)).toEqual(['[1]', '[2]', '[2]', '[1]']);
+  expect(body.text.indexOf(labels[0])).toBeLessThan(body.text.indexOf(labels[1]));
   expect(body.tables).toBe(1);
   expect(body.lists).toBeGreaterThan(0);
   expect(body.text).not.toContain('下一版尚未发布的文字');

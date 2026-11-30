@@ -155,7 +155,7 @@ test('report team drafts, reviews, returns, releases and starts a new report', a
   for (const fmt of ['md', 'html']) {
     const released = await download(writer, path + '/revisions/v1/export?format=' + fmt);
     const draft = await download(writer, path + '/revisions/rev-1/export?format=' + fmt);
-    assert.match(released.text, /参考来源/);
+    assert.match(released.text, /未核实来源 · m1/);
     assert.doesNotMatch(released.text, /DRAFT/);
     assert.match(draft.text, /DRAFT/);
   }

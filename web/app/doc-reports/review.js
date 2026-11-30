@@ -404,9 +404,21 @@ window.docReportReviewUI = function ({
     s.sections.forEach((sec, i) => {
       const article = el('article');
       article.innerHTML = s.rendered[i];
-      const refs = (s.sources?.[sec.id] || []).map((v) => el('p', v.title + ' · ' + v.marker));
+      const refs = (s.released ? [] : s.sources?.[sec.id] || []).map((v) => el('p', v.title + ' · ' + v.marker));
       root.append(group('panel', el('h2', sec.heading), article, ...refs));
     });
+    if (s.released && s.references?.length) {
+      const list = el('ol');
+      for (const label of s.references) {
+        const source = el('li', label);
+        source.tabIndex = -1;
+        list.append(source);
+      }
+      root.append(group('panel', el('h2', '参考来源'), list));
+      for (const marker of root.querySelectorAll('article button[data-source-number]')) {
+        marker.onclick = () => list.children[Number(marker.dataset.sourceNumber) - 1]?.focus();
+      }
+    }
   }
   return { controls, materials, comments, history, viewer, releases };
 };
