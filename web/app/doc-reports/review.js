@@ -404,7 +404,7 @@ window.docReportReviewUI = function ({
     if (!isCurrent()) return;
     root.append(history(data, path));
     if (s.released) {
-      root.append(learning.release(data, s), learning.learnings(space, id));
+      root.append(...learning.releasePanels(data, s, space, isCurrent));
       const source = data.releases.find((r) => r.label === s.label);
       if (source && data.allowedActions.includes('start_draft')) {
         const key = crypto.randomUUID();

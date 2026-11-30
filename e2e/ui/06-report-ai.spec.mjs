@@ -112,22 +112,29 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await page.getByRole('button', { name: '确认定稿' }).click();
     await page.getByRole('link', { name: '查看正式版 v1' }).click();
     await admin.goto(page.url());
+    const reportPath = '/api/doc-reports/' + d.report.id;
+    const frozen = await req(writer, 'GET', reportPath + '/revisions/v1');
+    await admin.getByText('经验与技能', { exact: true }).click();
+    await expect(admin.getByText('暂无经验或技能。')).toBeVisible();
     await admin.getByText('正式版复盘', { exact: true }).click();
     await admin.getByRole('button', { name: '为 v1 生成复盘候选' }).click();
     await expect(admin.getByText('v1 · 第 1 次 · 候选生成完成')).toBeVisible();
-    const reportPath = '/api/doc-reports/' + d.report.id;
-    const frozen = await req(writer, 'GET', reportPath + '/revisions/v1');
     const cited = Object.values(frozen.sources).flat();
     expect(cited.some((s) => s.kind === 'material' && s.ref === material.id)).toBe(true);
     expect(cited.some((s) => s.kind === 'knowledge' && s.bindingId === binding.id)).toBe(true);
-    const [run] = await req(owner, 'GET', reportPath + '/rsi-runs');
+    const runs = await req(owner, 'GET', reportPath + '/rsi-runs');
+    expect(runs).toHaveLength(1);
+    const [run] = runs;
+    const candidates = await req(owner, 'GET', space + '/learnings');
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({ originRunId: run.id, status: 'proposed' });
     const evidence = (kind) => run.evidence.filter((e) => e.kind === kind).map((e) => e.text).join(' ');
     expect(evidence('suggestion')).toContain('保留人工稿');
     expect(evidence('suggestion')).toMatch(/edit_ratio=0\.[0-9]*[1-9]/);
     expect(evidence('comment')).toContain('请补充来源说明。');
     expect(evidence('review')).toContain('已经核对引用。');
     expect(evidence('revision')).toContain('校审复核。');
-    await admin.getByText('经验与技能', { exact: true }).click();
+    await expect(admin.getByText('审批候选', { exact: true })).toBeVisible();
     await admin.getByText('审批候选', { exact: true }).click();
     await admin.getByRole('button', { name: '确认批准并启用' }).click();
     await expect(admin.getByText('请选择此版本的继承范围。')).toBeVisible();
@@ -137,15 +144,74 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await expect(admin.getByText('技能 · 已启用 · 整个项目 · 第 1 版')).toBeVisible();
     await admin.screenshot({ path: info.outputPath('released-learning.png') });
     const [learning] = await req(owner, 'GET', space + '/learnings?status=approved');
-    await admin.getByRole('link', { name: '返回报告' }).click();
+
+    // A separate, explicitly requested run arrives while the previous card is being edited.
+    await admin.getByText('管理已启用版本', { exact: true }).click();
+    const previousNote = admin.getByText('管理已启用版本', { exact: true }).locator('..').getByLabel('审批备注');
+    await previousNote.fill('未提交的试用备注');
+    const historyURL = '**' + reportPath + '/rsi-runs';
+    async function holdNextHistoryRead() {
+      const held = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      await admin.route(historyURL, async (route) => {
+        const response = await route.fetch();
+        held.resolve();
+        await resume.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      return { held: held.promise, resume: resume.resolve };
+    }
+    let reads = 0;
+    admin.on('request', (r) => {
+      if (new URL(r.url()).pathname === reportPath + '/rsi-runs') reads++;
+    });
+    const secondRead = await holdNextHistoryRead();
+    const reviewPanel = admin.getByText('正式版复盘', { exact: true });
+    try {
+      await admin.getByRole('button', { name: '为 v1 生成复盘候选' }).click();
+      await secondRead.held;
+      await reviewPanel.click();
+      await reviewPanel.click();
+      await reviewPanel.click();
+      expect(reads).toBe(1);
+      await previousNote.focus();
+    } finally {
+      secondRead.resume();
+    }
+    await expect(admin.getByText('审批候选', { exact: true })).toBeVisible();
+    await expect(previousNote).toBeFocused();
+    await expect(previousNote).toHaveValue('未提交的试用备注');
+    await expect(admin.getByText('v1 · 第 2 次 · 候选生成完成')).toBeHidden();
+    expect(await req(owner, 'GET', space + '/learnings?status=approved')).toEqual([learning]);
+    const again = await req(owner, 'GET', reportPath + '/rsi-runs');
+    expect(again).toHaveLength(2);
+    const pending = await req(owner, 'GET', space + '/learnings?status=proposed');
+    expect(pending).toHaveLength(1);
+    expect(pending[0].originRunId).toBe(again.find((r) => r.attempt === 2).id);
+    const lateRead = await holdNextHistoryRead();
+    const responseDone = admin.waitForEvent('requestfinished', {
+      predicate: (r) => new URL(r.url()).pathname === reportPath + '/rsi-runs',
+    });
+    try {
+      await reviewPanel.click();
+      await lateRead.held;
+      await admin.getByRole('link', { name: '返回报告' }).click();
+      await expect(admin.getByText('归档管理', { exact: true })).toBeVisible();
+    } finally {
+      lateRead.resume();
+    }
+    await responseDone;
+    await expect(reviewPanel).toHaveCount(0);
+    await expect(admin.getByText('审批候选', { exact: true })).toHaveCount(0);
     await admin.getByText('归档管理', { exact: true }).click();
     await admin.getByRole('button', { name: '归档报告' }).click();
     await expect(admin.getByText('已归档', { exact: true })).toBeVisible();
     await admin.getByRole('link', { name: project.name, exact: true }).click();
     await admin.getByText('项目经验与技能', { exact: true }).click();
-    const origin = admin.getByText('来源报告 · 河流水质 / 月度报告（已归档）');
+    const approvedCard = admin.getByText('技能 · 已启用 · 整个项目 · 第 1 版').locator('..');
+    const origin = approvedCard.getByText('来源报告 · 河流水质 / 月度报告（已归档）');
     await expect(origin).toBeVisible();
-    const evidenceLabel = admin.locator('small').filter({ hasText: /^依据 / });
+    const evidenceLabel = approvedCard.locator('small').filter({ hasText: /^依据 / });
     expect((await origin.boundingBox()).y).toBeGreaterThan((await evidenceLabel.boundingBox()).y);
     const other = await req(owner, 'POST', space + '/reports', {
       title: '澄湾河段交接复核简报（合成）',

@@ -72,3 +72,20 @@ node e2e/coverage/route-coverage.mjs --routes "$out/report-routes.json" --log "$
 - 报告读者范围沿用上游项目名册。项目管理员控制报告分工、发布复盘和继承审批。公开共享是额外的人工决策，停用对后续建议生效。[管理操作说明](operator-notes.md)
 - 浏览器使用回环地址，核对了冻结后的只读字段和选择范围。远程普通 HTTP 的系统剪贴板授权未单独实测。
 - 按已记账 token 判定额度，在途调用产生的费用可能稍后入账。合成提供方可验证上下文、版本、人的决定和隔离，真实供应商的输出质量、可用性、生产知识库、费用和部署尚未验证。
+
+## 已展开的经验列表接收复盘候选
+
+在 `2228b30` 上，用真实 Chrome 打开合成报告的正式版 v1，先展开「经验与技能」，看到「暂无经验或技能」后，再展开「正式版复盘」并生成一次。页面显示「候选生成完成」，接口也已返回一条属于本轮的待审批候选，但已展开列表在 5 秒内仍未出现「审批候选」。
+
+本地回归沿用 `e2e/ui/06-report-ai.spec.mjs`、临时 SQLite 和合成模型、知识服务。仓库根目录使用已配置的 Go、Node、Playwright 和本机 Chrome 执行：
+
+```sh
+DOC_REPORT_BROWSER_TEST=1 DOC_REPORT_BROWSER_MYSQL_DSN='' \
+  E2E_CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  go test -count=2 -v ./internal/httpapi -run '^TestDocReportLocalAIBrowser$'
+go test -race -count=1 ./internal/repo -run '^TestDocReportReleaseLearnings$'
+```
+
+- 按原顺序操作，已展开列表直接出现一条待审批候选。核对本轮 ID 和状态后，管理员手动选择继承范围、修改正文并批准。
+- 为验证编辑中的表单，管理员明确触发第二轮。浏览器暂缓交付一次真实状态响应，期间反复开合复盘面板，只发出一个在途状态请求。候选到达时，上轮卡片的未提交备注、键盘焦点和复盘面板的折叠状态均保留。第二轮新增一条待审批记录，上轮批准记录逐字段一致。
+- 将一次状态读取延迟至返回报告工作区之后，工作区保持原页面。项目外读取返回 404，校审人停用返回 403。归档后读取的 v1 快照与首次复盘前逐字段一致。此项为本地工程复验，独立复核待回写。

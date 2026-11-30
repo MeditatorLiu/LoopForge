@@ -23,33 +23,52 @@ window.docReportLearningUI = function ({
     s.value = value;
     return s;
   }
-  function panel(name, load) {
+  function panel(name, load, isCurrent) {
     const box = el('details', undefined, 'panel'),
       body = el('div');
     box.append(el('summary', name), body);
-    box.ontoggle = () => {
-      if (box.open) load(body, box).catch(showError);
+    const refresh = (...args) => load(body, box, ...args);
+    const onError = (error) => {
+      if (box.isConnected && isCurrent()) showError(error);
     };
-    return box;
+    box.ontoggle = () => {
+      if (box.open) refresh().catch(onError);
+    };
+    return { box, refresh, onError };
   }
   const status = { proposed: '待审批', approved: '已启用', rejected: '已拒绝', retired: '已停用' };
   const scopes = { report: '指定报告', project: '整个项目', platform: '全平台' };
-  function learnings(space, reportId = '') {
+  function learningPanel(space, reportId, isCurrent) {
     const base = spacePath(space.projectId);
-    return panel(reportId ? '经验与技能' : '项目经验与技能', async function load(body, box) {
+    let request = 0;
+    return panel(reportId ? '经验与技能' : '项目经验与技能', async function load(body, box, keepForms = false) {
+      if (!box.open || !box.isConnected || !isCurrent()) return;
+      const ticket = ++request;
+      const current = () => ticket === request && box.open && box.isConnected && isCurrent();
       const query = new URLSearchParams({ includePlatform: '1' });
       if (reportId) query.set('reportId', reportId);
       const rows = await api(base + '/learnings?' + query);
-      if (!box.isConnected || !box.open) return;
-      body.replaceChildren();
+      if (!current()) return;
       if (!rows.length) {
-        body.append(el('p', '暂无经验或技能。'));
+        body.replaceChildren(el('p', '暂无经验或技能。'));
         return;
       }
       const canManage = space.allowedActions.includes('learning_decision');
       const reports = canManage ? await api(base + '/reports') : [];
+      if (!current()) return;
       const origins = new Map(reports.map((r) => [r.id, r]));
+      // Keep unchanged cards in place so a new candidate cannot reset an open approval form.
+      const existing = new Map(Array.from(body.children, (node) => [node.dataset.id, node]));
+      let previous = null;
       for (const row of rows) {
+        const origin = origins.get(row.originReportId);
+        const key = JSON.stringify([row.rowVersion, origin?.title, origin?.state]);
+        const saved = existing.get(row.id);
+        if (keepForms && row.rowVersion && saved?.dataset.version === key) {
+          existing.delete(row.id);
+          previous = saved;
+          continue;
+        }
         const item = group(
           'panel',
           el('h2', row.title),
@@ -70,8 +89,10 @@ window.docReportLearningUI = function ({
         if (row.evidenceRefs?.length) item.append(el('small', '依据 ' + row.evidenceRefs.join('、')));
         if (row.retireHint) item.append(el('p', '停用建议 · ' + row.retireHint));
         if (row.reviewNote) item.append(el('p', '审批记录 · ' + row.reviewNote));
-        body.append(item);
-        const origin = origins.get(row.originReportId);
+        item.dataset.id = row.id;
+        item.dataset.version = key;
+        body.insertBefore(item, previous ? previous.nextSibling : body.firstChild);
+        previous = item;
         if (origin) {
           const suffix = origin.state === 'archived' ? '（已归档）' : '';
           item.append(el('small', '来源报告 · ' + origin.title + suffix, 'learning-origin'));
@@ -163,36 +184,80 @@ window.docReportLearningUI = function ({
           button('拒绝此候选', () => decide('reject')),
         );
       }
-    });
+      for (const stale of existing.values()) stale.remove();
+    }, isCurrent);
   }
-  function release(data, version) {
+  function releasePanels(data, version, space, isCurrent) {
+    const list = learningPanel(space, data.report.id, isCurrent);
+    const pending = new Set();
+    const entries = new Map();
+    let loading = false, timer, controls;
     const path = reportPath(data.report.id);
-    return panel('正式版复盘', async function load(body, box) {
+    const history = panel('正式版复盘', async (body, box) => {
+      if (loading || !box.isConnected || !isCurrent()) return;
+      clearTimeout(timer);
+      loading = true;
+      try {
+        await update(body, box);
+        if (pending.size && box.isConnected && isCurrent())
+          timer = setTimeout(() => history.refresh().catch(history.onError), 700);
+      } finally {
+        loading = false;
+      }
+    }, isCurrent);
+    async function update(body, box) {
+      const current = () => box.isConnected && isCurrent();
       const rows = (await api(path + '/rsi-runs')).filter((r) => r.releaseLabel === version.label);
-      if (!box.open || !box.isConnected) return;
-      body.replaceChildren();
-      const active = rows.some((r) => ['queued', 'running'].includes(r.status));
-      if (data.allowedActions.includes('rsi') && !active) {
+      if (!current()) return;
+      let active = false, completed = false;
+      for (const row of rows) {
+        if (['queued', 'running'].includes(row.status)) {
+          pending.add(row.id);
+          active = true;
+        } else if (pending.delete(row.id) && row.status === 'proposed') completed = true;
+      }
+      if (completed && list.box.open) list.refresh(true).catch(list.onError);
+      if (data.allowedActions.includes('rsi') && !active && !controls) {
         const catalog = await api('/api/assistant/models');
+        if (!current()) return;
         const model = choice('复盘模型', [
           ['', '使用默认模型'],
           ...(catalog.models || []).map((m) => [m.id, m.name || m.id]),
         ], '');
-        body.append(
+        controls = el('div');
+        controls.append(
           model,
           button('为 ' + version.label + ' 生成复盘候选', async () => {
-            await api(path + '/releases/' + code(version.label) + '/rsi', 'POST', { model: model.value });
-            await load(body, box);
+            const { run } = await api(path + '/releases/' + code(version.label) + '/rsi', 'POST', { model: model.value });
+            pending.add(run.id);
+            await history.refresh();
           }),
         );
+        body.prepend(controls);
       }
+      if (controls) controls.hidden = active;
+      let previous = controls;
       for (const row of rows) {
         const state = { queued: '排队中', running: '生成中', proposed: '候选生成完成', failed: '生成失败' }[
           row.status
         ];
-        body.append(el('p', row.releaseLabel + ' · 第 ' + row.attempt + ' 次 · ' + state));
+        const summary = row.releaseLabel + ' · 第 ' + row.attempt + ' 次 · ' + state;
+        let entry = entries.get(row.id);
+        if (!entry) {
+          entry = el('div');
+          entry.append(el('p'));
+          const evidence = el('details');
+          evidence.append(el('summary', '查看本轮依据'));
+          for (const v of row.evidence || []) evidence.append(el('small', v.ref), el('pre', v.text));
+          entry.append(evidence);
+          body.insertBefore(entry, previous ? previous.nextSibling : body.firstChild);
+          entries.set(row.id, entry);
+        }
+        previous = entry;
+        if (entry.firstChild.textContent === summary) continue;
+        entry.firstChild.textContent = summary;
         if (row.error)
-          body.append(
+          entry.append(
             el(
               'p',
               {
@@ -203,16 +268,9 @@ window.docReportLearningUI = function ({
               }[row.error] || '复盘未完成，请核对配置后重试。',
             ),
           );
-        const evidence = el('details');
-        evidence.append(el('summary', '查看本轮依据'));
-        for (const v of row.evidence || []) evidence.append(el('small', v.ref), el('pre', v.text));
-        body.append(evidence);
       }
-      if (active)
-        setTimeout(() => {
-          if (box.open && box.isConnected) load(body, box).catch(showError);
-        }, 700);
-    });
+    }
+    return [history.box, list.box];
   }
-  return { learnings, release };
+  return { learnings: (space, id = '') => learningPanel(space, id, () => true).box, releasePanels };
 };
