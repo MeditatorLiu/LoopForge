@@ -62,6 +62,44 @@ DOC_REPORT_BROWSER_MYSQL_DSN='' DOC_REPORT_BROWSER_TEST=1 DOC_REPORT_TEST_WORD=1
 
 三个场景各自创建项目、账户和空的内存 SQLite 库，部分设置与流转步骤由接口代办。上述对应关系是多次独立演练的覆盖记录。测试结束会关闭回环服务、浏览器会话和临时库；显式保留的日志、截图及下载件在本轮 `$out` 目录，核对后可用文件管理器仅删除这个目录。仓库内的四份合成原件留给下轮复用。在另设的持久试用实例上，由管理员停用演练经验、撤销演练知识绑定、归档演练报告，并按该实例的数据保留要求处理项目原件和试用账户；归档本身不会撤回已批准经验。
 
+## 固定候选 9b95c1f 的交付复跑
+
+在已配置的工作站，从仓库根目录运行。只复制本机已有的两组 Node 依赖。干净源码首次直接运行 Go 测试会提示 `pattern all:native-chat: no matching files found`，因此先按仓库构建顺序离线生成前端，再用单独的 Go 编译缓存启动报告专项。
+
+```sh
+pilot=$(mktemp -d)
+(
+  set -e
+  set -o pipefail
+  mkdir -p "$pilot/src" "$pilot/out"
+  git archive 9b95c1f | tar -xf - -C "$pilot/src"
+  cp -R chatbot/node_modules "$pilot/src/chatbot/"
+  cp -R e2e/node_modules "$pilot/src/e2e/"
+  cd "$pilot/src"
+  npm --offline --prefix chatbot run build >"$pilot/out/frontend.log" 2>&1
+  env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" GOPATH="$(go env GOPATH)" \
+    GOENV=off GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOCACHE="$pilot/build-cache" \
+    DOC_REPORT_BROWSER_MYSQL_DSN='' DOC_REPORT_BROWSER_TEST=1 DOC_REPORT_TEST_WORD=1 \
+    DOC_REPORT_BROWSER_OUTPUT="$pilot/out" \
+    E2E_CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+    go test -count=1 -v ./internal/httpapi -run '^TestDocReportLocal(AI|Word)?Browser$' \
+    >"$pilot/out/smoke.log" 2>&1
+)
+```
+
+2026-12-01 实测使用 Go 1.26.11、Node 24.15.0、Chrome 158.0.8127.38 和 Pandoc 3.13。三个浏览器场景及随 05 运行的一个接口用例全部通过，Go 报告用时 18.328 秒。三个场景使用同一源码快照，各有独立项目和临时 SQLite。
+
+| 场景 | 本次实际操作及核对 |
+|---|---|
+| 05 协作与接口 76 | 管理员从工作台「业务报告」建项目、分工。三人通过独立 Chrome 会话协作写稿、送审，校审人认领、改稿并退回，编写人勾选确认后发布 v1。接口 76 另验版本流转和项目外拒绝。 |
+| 06 知识与复盘 | 在页面确认写入、校审和定稿。管理员从 v1 生成 RSI 待审候选，明确批准项目范围后，另一报告的建议引用项目资料、知识和正式版。来源报告归档后，管理员在项目页停用经验，后续建议不再使用它。 |
+| 07 两版与导出 | 经常规 API 上传三份材料、发布 v1、退回补测稿、修改、再送审并发布 v1.1。校审账户在 Chrome 下载 v1 的 Word、Markdown、HTML 和 v1.1 的 Markdown、HTML。两份 Markdown 都保留首批 45，只有 v1.1 含补测后累计 47 及补测单出处。Word 的正文 XML、引用和表格断言通过，下载包另经 `unzip -tq` 检查通过。 |
+| 07 版本对比 | Chrome 在 390 px 和 1280 px 比较 v1 与 v1.1，无整页横滚。无障碍树中「新增断面编号沿用首批。」是共同正文，「新增行：补测后累计签收 47 份。」只属于 v1.1。仅移位及空差异均通过，比较下载后重读两版快照，逐字段一致。 |
+
+查看 `$pilot/out/smoke.log` 的三条 `--- PASS` 与接口的 `pass 1`。分场景目录留有实际下载件、两种宽度的截图及 `release-diff-ax.json`。核对完可清理整个 `$pilot` 临时目录。
+
+本轮使用合成账号、本地模型与知识库替身。尚待真实业务人员在同一项目连续操作八步，以及真实模型与知识来源、真机读屏、Office/WPS 与部署环境验证。截至本次记录，`9b95c1f` 的逐行无障碍专项已获 Claude 独立通过；Gemini 尚未给出独立结论。
+
 ## 部署前尚待验证
 
 - **真实知识库。** 本地回环连接器用固定演练文本回答检索和取文。仍需在授权的试用知识源核实索引、检索相关性、断开或撤权后的行为、凭据归属和实际服务可达性。
