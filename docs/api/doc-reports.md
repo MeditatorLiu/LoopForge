@@ -27,3 +27,14 @@
 5. 管理员核对来源后向 `POST /doc-report-knowledge/:bid/approve` 提交 `{"rowVersion":1}`。范围变化将使旧确认失效。所有者可 `DELETE /doc-report-knowledge/:bid` 撤销绑定，管理员可撤销项目共享绑定。只有被采纳且保留在正文中的引用会写入使用统计。
 
 生成量按每人最多 2 个、每进程最多 6 个并行任务控制。`aiDailyTokenLimit` 按 UTC 自零时起的已记账用量计算。达到限制返回 429。未配置允许的凭据返回 422；外部项目身份读取返回 404；角色不足返回 403。
+
+## 正式版复盘与继承
+
+| 入口 | 请求与结果 |
+|---|---|
+| `POST /doc-reports/:id/releases/:ref/rsi` | 项目所有者通过登录会话为指定正式版（如 v1 或 release ID）提交 `{}`，可选 `model`、`runnerId`。202 返回 `run.id`、`releaseId`、`attempt` 和冻结的本轮依据。 |
+| `GET /doc-reports/:id/rsi-runs` | 项目成员可查看每轮的依据、模型、用量和状态。完成状态为 proposed 或 failed。同一正式版已有活动任务返回 409。重试会产生新的 attempt。 |
+| `GET /doc-report-spaces/:projectId/learnings` | 支持 reportId、kind、status、scope 筛选。includePlatform=1 还列出已批准公开的条目，跨项目视图只提供已公开内容。 |
+| `POST /doc-report-learnings/:id/decide` | 审批示例为 `{"decision":"approve","rowVersion":1,"scope":"report","scopeReportId":"doc_…","audience":"review","body":"核对每条引文出处"}`。scope 可为 report、project、platform，audience 可为 writing、review、both。reject、revise、retire 也需提交 rowVersion，可加 note。过时行版本返回 409。 |
+
+公开到平台还需要同一人具有平台管理员权限并显式提交 `confirmNoConfidentialData:true`。批准的私有技能保存在报告域。公开技能另存共享目录，停用时在目录标识退役。项目复盘的 UTC 日/月预算累计上游演化回放和已记账的 RSI 用量，达到上限返回 409。空间每日 AI 额度另计写作、校审与 RSI。详见[管理操作说明](../ai-doc-platform/operator-notes.md)。

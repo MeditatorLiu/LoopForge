@@ -21,7 +21,13 @@ func (w *reportWorkspace) aiActions(actions []string) []string {
 	if w.caps.Interactive {
 		out = append(out, "revoke_binding")
 		if w.caps.Admin {
-			out = append(out, "approve_binding")
+			out = append(out, "approve_binding", "learning_decision")
+			if w.actor.PlatformAdmin {
+				out = append(out, "approve_platform_learning")
+			}
+			if w.report.LatestReleaseID != "" && (w.space.Settings.AIEnabled == nil || *w.space.Settings.AIEnabled) {
+				out = append(out, "rsi")
+			}
 		}
 	}
 	if w.report.ID != "" && (w.space.Settings.AIEnabled == nil || *w.space.Settings.AIEnabled) {

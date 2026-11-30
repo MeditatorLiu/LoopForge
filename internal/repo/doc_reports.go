@@ -20,13 +20,19 @@ import (
 type DocReportsRepo struct {
 	*deps
 	projects *ProjectsRepo
+	catalog  *CatalogRepo
+	runs     *RunsRepo
 }
 type DocReportActor struct {
-	ID                          int64
-	Interactive, EmergencyAdmin bool
+	ID                                         int64
+	Interactive, EmergencyAdmin, PlatformAdmin bool
 }
 type DocReportRequest struct {
 	DocReportAIFields
+	DocReportRSIFields
+	ActiveGuides                      []string `json:"-"`
+	rsiOutput                         *docreport.RSIOutput
+	rsiRun                            *DocReportRSIRun
 	completedJob                      *DocReportJob
 	Summary                           string                    `json:"summary,omitempty"`
 	Bump                              string                    `json:"bump,omitempty"`
@@ -89,6 +95,8 @@ func drID(prefix string) string {
 
 type reportWorkspace struct {
 	tx           *gorm.DB
+	catalog      *CatalogRepo
+	runs         *RunsRepo
 	actor        DocReportActor
 	project      domain.Project
 	space        docReportSpace
@@ -166,6 +174,9 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		if op == "approve_binding" || op == "revoke_binding" {
 			model = DocReportBinding{}
 		}
+		if op == "learning_decision" {
+			model = DocReportLearning{}
+		}
 		if op == "comment_status" {
 			model = docReportComment{}
 		}
@@ -188,13 +199,21 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		projectID = id
 	}
 	var result any
-	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources"}, op)
+	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources", "rsi_runs", "learnings", "rsi_access"}, op)
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		w := reportWorkspace{tx: tx, actor: actor}
-		if !read || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" {
+		w := reportWorkspace{tx: tx, actor: actor, catalog: r.catalog, runs: r.runs}
+		if !read || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" || op == "rsi_runs" {
 			if err := r.projects.lockProjectInTx(tx, projectID); err != nil {
 				return err
 			}
+		}
+		// Confirm a platform-wide approval against the role row in the decision transaction.
+		if op == "learning_decision" && actor.PlatformAdmin {
+			var user userRow
+			if err := r.locking(tx).Select("login_name", "platform_role").Where("id=?", actor.ID).Take(&user).Error; err != nil {
+				return err
+			}
+			w.actor.PlatformAdmin = IsAllowlistedPlatformAdmin(user.LoginName) || domain.IsPlatformAdmin(domain.User{PlatformRole: user.PlatformRole})
 		}
 		var err error
 		w.project, err = r.projects.projectWithMembersInTx(tx, projectID)
@@ -247,6 +266,8 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			switch op {
 			case "section", "add", "remove", "order":
 				action = "edit"
+			case "rsi_finish":
+				action = "rsi"
 			case "publish_ai":
 				action = q.completedJob.Suggestion.Kind
 			case "patch":
@@ -294,6 +315,10 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 				subject = q.ResourceID
 			}
 			switch v := result.(type) {
+			case *DocReportRSIRun:
+				subject = v.ID
+			case *DocReportLearning:
+				return w.recordLearningDecision(v, q)
 			case *DocReportJob:
 				subject = v.Suggestion.ID
 			case *DocReportBinding:
@@ -324,11 +349,24 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 
 func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 	switch op {
+	case "rsi_access":
+		if !w.caps.Admin || !w.actor.Interactive {
+			return nil, drError(403, "forbidden")
+		}
+		if w.project.ArchivedAt != nil || w.report.State == "archived" {
+			return nil, drError(409, "project_archived")
+		}
+		return w.rsiRelease(q.Ref)
+	case "rsi", "rsi_finish", "rsi_runs", "learnings", "learning_decision":
+		return w.rsi(op, q)
 	case "publish_ai":
 		return q.completedJob, w.publishAI(q.completedJob)
 	case "ai_resources":
 		if !slices.Contains(w.actions(), q.Mode) {
 			return nil, drError(403, "forbidden")
+		}
+		if err := w.checkGuides(q.Mode, q.ActiveGuides); err != nil {
+			return nil, err
 		}
 		if !q.UseKnowledge {
 			return []DocReportBinding{}, nil

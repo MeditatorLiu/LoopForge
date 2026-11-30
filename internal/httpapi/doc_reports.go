@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agentflow/internal/docreport"
+	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -38,6 +39,10 @@ func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
 	for _, op := range []string{"submit", "withdraw", "claim", "unclaim", "complete_review", "return", "revise", "release", "start_draft", "archive", "unarchive"} {
 		report.POST("/actions/"+op, h.handle(op))
 	}
+	report.POST("/releases/:ref/rsi", h.handle("rsi"))
+	report.GET("/rsi-runs", h.handle("rsi_runs"))
+	space.GET("/learnings", h.handle("learnings"))
+	g.POST("/api/doc-report-learnings/:resource/decide", h.handle("learning_decision"))
 	report.POST("/ai/write", h.handle("write"))
 	report.POST("/ai/review", h.handle("review"))
 	report.GET("/sections/:sid/preview", h.handle("section_preview"))
@@ -103,7 +108,9 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 			return
 		}
 		flag, _ := strconv.ParseBool(os.Getenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ"))
-		actor.EmergencyAdmin = flag && h.isPlatformAdmin(c.Request)
+		isAdmin := domain.IsPlatformAdmin(stored) || repo.IsAllowlistedPlatformAdmin(stored.LoginName)
+		actor.PlatformAdmin = actor.Interactive && isAdmin
+		actor.EmergencyAdmin = flag && isAdmin
 		var q repo.DocReportRequest
 		if op == "upload" {
 			// A failed membership/role check should never read an attachment.
@@ -123,7 +130,7 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		}
 		if op != "preview" {
 			q.ProjectID = c.Param("projectId")
-			if op == "materials" || op == "knowledge" {
+			if op == "materials" || op == "knowledge" || op == "learnings" {
 				q.ReportID = c.Query("reportId")
 			} else if op != "upload" && op != "bind" {
 				q.ReportID = c.Param("id")
@@ -143,7 +150,12 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		q.Purge = c.Query("purge") == "1"
 		q.After, _ = strconv.ParseInt(c.Query("after"), 10, 64)
 		q.Limit, _ = strconv.Atoi(c.Query("limit"))
-		if op == "comments" || op == "suggestions" {
+		if op == "learnings" {
+			q.IncludePlatform = c.Query("includePlatform") == "1"
+			q.Scope = c.Query("scope")
+			q.Kind = c.Query("kind")
+		}
+		if op == "comments" || op == "suggestions" || op == "learnings" {
 			q.Status = c.Query("status")
 			q.RevisionRef = c.Query("revisionRef")
 		}
@@ -154,7 +166,7 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 			q.BaseVersion, _ = strconv.Atoi(c.Query("baseVersion"))
 			q.BaseStructureVersion, _ = strconv.Atoi(c.Query("baseStructureVersion"))
 		}
-		if op == "write" || op == "review" {
+		if op == "write" || op == "review" || op == "rsi" {
 			h.launchReportAI(c, stored, actor, op, q)
 			return
 		}

@@ -218,6 +218,10 @@ test('report team drafts, reviews, returns, releases and starts a new report', a
     201,
   );
   assert.equal(copy.sections[0].body, '已确认单位');
+  assert.deepEqual(await req(owner, 'GET', path + '/rsi-runs'), []);
+  assert.deepEqual(await req(writer, 'GET', space + '/learnings'), []);
+  await req(writer, 'POST', path + '/releases/v1/rsi', {}, 403);
+  await req(owner, 'POST', path + '/releases/rev-1/rsi', {}, 404);
   const orig = await req(owner, 'GET', path + '/revisions/' + official.id);
   assert.equal(orig.sections[0].body, '复核结论 [[cite:m1]]');
   const form = new FormData();

@@ -119,7 +119,12 @@ func (h *docReportsHandlers) launchReportAI(c *gin.Context, user domain.User, ac
 		return
 	}
 	view := data.(map[string]any)
-	if !slices.Contains(view["allowedActions"].([]string), kind) {
+	if kind == "rsi" {
+		if _, err := h.repo.DocReportOperation(c.Request.Context(), actor, "rsi_access", q); err != nil {
+			reportError(c, err)
+			return
+		}
+	} else if !slices.Contains(view["allowedActions"].([]string), kind) {
 		c.JSON(403, gin.H{"code": "forbidden"})
 		return
 	}
@@ -146,6 +151,12 @@ func (h *docReportsHandlers) launchReportAI(c *gin.Context, user domain.User, ac
 	if err != nil {
 		h.jobs.release(actor.ID)
 		reportError(c, err)
+		return
+	}
+	if kind == "rsi" {
+		run := result.(*repo.DocReportRSIRun)
+		c.JSON(202, gin.H{"run": run})
+		go h.runRSI(ctx, actor, user, *run, modelFn)
 		return
 	}
 	job := result.(*repo.DocReportJob)
@@ -175,7 +186,7 @@ func (h *docReportsHandlers) runReportJob(parent context.Context, actor repo.Doc
 	// Recheck the writer and every delegated binding before retrieval, before
 	// model execution, and before publishing its output.
 	check := func() (map[string]repo.DocReportBinding, error) {
-		res, e := h.repo.DocReportOperation(ctx, actor, "ai_resources", repo.DocReportRequest{ReportID: row.ReportID, DocReportAIFields: repo.DocReportAIFields{Mode: row.Kind, UseKnowledge: len(job.Bindings) > 0}})
+		res, e := h.repo.DocReportOperation(ctx, actor, "ai_resources", repo.DocReportRequest{ReportID: row.ReportID, ActiveGuides: row.LearningIDs, DocReportAIFields: repo.DocReportAIFields{Mode: row.Kind, UseKnowledge: len(job.Bindings) > 0}})
 		if e != nil {
 			return nil, e
 		}
@@ -237,7 +248,8 @@ func (h *docReportsHandlers) runReportJob(parent context.Context, actor repo.Doc
 		row.Error = "ai_access_changed"
 		return
 	}
-	system, prompt, used := docreport.Prompt(row.Kind, job.Input)
+	system, prompt, used, learningIDs := docreport.Prompt(row.Kind, job.Input)
+	row.LearningIDs = learningIDs
 	row.PromptHash = fmt.Sprintf("%x", sha256.Sum256([]byte(system+"\n"+prompt)))
 	raw, usage, e := fn(ctx, row.Kind, row.Model, system, prompt, user)
 	row.TokensIn = usage.InputTokens

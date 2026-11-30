@@ -50,14 +50,8 @@ func (w *reportWorkspace) queueAI(kind string, q DocReportRequest) (any, error) 
 		return nil, drError(400, "invalid_ai_request")
 	}
 	now := time.Now().UTC()
-	if cap := w.space.Settings.AIDailyTokenLimit; cap > 0 {
-		var used int64
-		if err := w.tx.Model(&DocReportSuggestion{}).Where("project_id=? AND created_at>=?", w.project.ID, now.Truncate(24*time.Hour)).Select("COALESCE(SUM(tokens_in+tokens_out),0)").Scan(&used).Error; err != nil {
-			return nil, err
-		}
-		if used >= cap {
-			return nil, drError(429, "ai_daily_limit_exceeded")
-		}
+	if err := w.spaceBudget(now); err != nil {
+		return nil, err
 	}
 	row := DocReportSuggestion{ID: drID("suggest"), ProjectID: w.project.ID, ReportID: w.report.ID, RequestedBy: w.actor.ID, Kind: kind, Model: q.Model, Mode: q.Mode, Instruction: q.Instruction, MaterialIDs: q.MaterialIDs, Status: "queued", ExpiresAt: now.Add(5 * time.Minute)}
 	ref := "draft"
@@ -75,6 +69,13 @@ func (w *reportWorkspace) queueAI(kind string, q DocReportRequest) (any, error) 
 		return nil, err
 	}
 	job := DocReportJob{Input: docreport.AIContext{Title: snap.Title, Mode: q.Mode, Outline: snap.Sections, Instruction: row.Instruction}}
+	job.Input.Learnings, err = w.promptLearnings(kind)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range job.Input.Learnings {
+		row.LearningIDs = append(row.LearningIDs, v.ID)
+	}
 	if kind == "write" {
 		var sec DocReportSection
 		if err = w.tx.Where("report_id=? AND section_id=?", w.report.ID, q.SectionID).Take(&sec).Error; err != nil {
@@ -202,6 +203,9 @@ func (r *DocReportsRepo) FinishReportJob(ctx context.Context, actor DocReportAct
 }
 func (w *reportWorkspace) publishAI(job *DocReportJob) error {
 	row := &job.Suggestion
+	if err := w.checkGuides(row.Kind, row.LearningIDs); err != nil {
+		return err
+	}
 	if len(job.Bindings) > 0 {
 		allowed, err := w.bindings(true)
 		if err != nil {
@@ -213,7 +217,7 @@ func (w *reportWorkspace) publishAI(job *DocReportJob) error {
 			}
 		}
 	}
-	result := w.tx.Model(&DocReportSuggestion{}).Where("id=? AND report_id=? AND requested_by=? AND status='running' AND expires_at>?", row.ID, w.report.ID, w.actor.ID, time.Now().UTC()).Select("status", "model", "output", "prompt_hash", "reads", "evidence", "error", "tokens_in", "tokens_out").Updates(row)
+	result := w.tx.Model(&DocReportSuggestion{}).Where("id=? AND report_id=? AND requested_by=? AND status='running' AND expires_at>?", row.ID, w.report.ID, w.actor.ID, time.Now().UTC()).Select("status", "model", "output", "prompt_hash", "reads", "evidence", "learning_ids", "error", "tokens_in", "tokens_out").Updates(row)
 	if result.Error == nil && result.RowsAffected != 1 {
 		return drError(409, "ai_expired")
 	}

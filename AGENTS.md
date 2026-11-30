@@ -26,7 +26,7 @@ Preserve the platform architecture; keep deployment-specific adapters isolated. 
 | `AnalyticsRepo` | 只读运营分析视图 |
 | `PreviewsRepo` | run previews |
 | `EngineInstancesRepo` | engine instances |
-| `DocReportsRepo` | 项目报告空间、成员分工、草稿、送审快照与审计 |
+| `DocReportsRepo` | 项目报告空间、成员分工、草稿、送审与正式版本、过程资料、知识绑定、AI 建议、发布复盘、经验审批及审计 |
 | `EvolutionRepo` | 资产进化：evo policies/findings/proposals/replays/signals/samples、asset versions、run asset pins |
 
 规则：

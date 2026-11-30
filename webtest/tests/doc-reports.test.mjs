@@ -66,7 +66,7 @@ async function workspace(t, actions) {
     else data = [];
     return { ok, json: async () => structuredClone(data) };
   };
-  for (const file of ['ai.js', 'review.js', 'doc-reports.js'])
+  for (const file of ['learnings.js', 'ai.js', 'review.js', 'doc-reports.js'])
     w.eval(await readFile(new URL('doc-reports/' + file, root), 'utf8'));
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   await tick();

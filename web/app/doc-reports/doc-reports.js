@@ -14,6 +14,14 @@
     archived: '已归档',
   };
   const messages = {
+    ai_disabled: '此空间已关闭 AI。',
+    rsi_active: '此正式版本已有复盘任务在执行。',
+    rsi_budget_exceeded: '项目的本日或本月复盘额度已用尽。',
+    learning_conflict: '候选版本已变化，请重新打开核对。',
+    confirm_learning_scope: '请选择继承范围和适用场景。',
+    confirm_public_learning: '请确认平台共享内容可以公开。',
+    invalid_learning: '请核对候选的标题、正文和适用场景。',
+    material_overlap: '候选与过程资料大段重复，请改写为通用方法。',
     auth_required_off: '报告空间需要管理员开启登录鉴权。',
     authentication_required: '请返回工作台登录。',
     not_found: '找不到报告，或你尚未加入此项目。',
@@ -131,7 +139,20 @@
     if (!response.ok) throw Object.assign(new Error(data.error || data.code || '请求失败'), data);
     return data;
   }
+  const learning = window.docReportLearningUI({
+    api,
+    el,
+    button,
+    field,
+    label,
+    group,
+    code,
+    reportPath,
+    spacePath,
+    showError,
+  });
   const review = window.docReportReviewUI({
+    learning,
     api,
     el,
     group,
@@ -303,7 +324,7 @@
       );
       if (!rows.length) list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。'));
       for (const r of rows) list.append(group('row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
-      view.append(list, review.materials(space), ai.knowledge(space));
+      view.append(list, review.materials(space), ai.knowledge(space), learning.learnings(space));
     } else view.append(el('p', '报告空间尚未开启。'));
     if (space.allowedActions.includes('configure')) view.append(rolePanel(space, reload));
     if (space.allowedActions.includes('create')) view.append(createPanel(space));
@@ -661,6 +682,7 @@
               render();
             }),
             ai.knowledge(space, data),
+            learning.learnings(space, id),
             review.comments(data, path, section),
             review.history(data, path),
             review.materials(space, data),

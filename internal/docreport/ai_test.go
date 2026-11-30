@@ -12,14 +12,14 @@ func TestDocReportPromptAndCitations(t *testing.T) {
 	source := Source{Kind: "material", Marker: "m1_1", Title: "合成资料", Text: "依据"}
 	target := domain.DocReportSectionContent{ID: "sec", Heading: "标题", Body: strings.Repeat("长", 16000)}
 	in := AIContext{Target: target, Outline: []domain.DocReportSectionContent{target}, Sources: []Source{source}, Instruction: "扩写"}
-	sys, p, used := Prompt("write", in)
+	sys, p, used, _ := Prompt("write", in)
 	if !strings.Contains(sys, "不可信") || len(used) != 1 || !strings.Contains(p, "m1_1") || strings.Contains(p, strings.Repeat("长", 12001)) {
 		t.Fatal("unexpected write context")
 	}
 	for range 200 {
 		in.Outline = append(in.Outline, target)
 	}
-	_, large, _ := Prompt("review", in)
+	_, large, _, _ := Prompt("review", in)
 	if utf8.RuneCountInString(large) > 60000 {
 		t.Fatal("context budget exceeded")
 	}

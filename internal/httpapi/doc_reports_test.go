@@ -19,7 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestDocReportACLMatrix(t *testing.T) {
+func TestDocReportRoutesHaveACLCases(t *testing.T) {
 	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	t.Setenv("AGENTFLOW_SESSION_SECRET", "report-synthetic-session")
 	t.Setenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ", "false")
@@ -126,6 +126,14 @@ func TestDocReportACLMatrix(t *testing.T) {
 		if err = json.Unmarshal(buf, &m); err != nil || m.ID == "" {
 			t.Fatal(err)
 		}
+		state := got
+		for _, step := range []struct{ actor, op string }{{"reviewer", "claim"}, {"reviewer", "complete_review"}, {"writer", "release"}} {
+			state = req(step.actor, "POST", path+"/actions/"+step.op, map[string]any{"expectedStateVersion": state["report"].(map[string]any)["stateVersion"], "expectedRevisionId": state["latestRevision"].(map[string]any)["id"], "idempotencyKey": "matrix-" + step.op, "acknowledgeOpenComments": true}, 200)
+		}
+		learning := repo.DocReportLearning{ID: "learning-fixture", ReportID: id, ProjectID: p.ID, Status: "proposed", Scope: "report", ScopeReportID: id, Kind: "experience", Title: "合成经验", Body: "核对数字与单位。", Audience: "both", RowVersion: 1, Version: 1}
+		if err := st.DB.Create(&learning).Error; err != nil {
+			t.Fatal(err)
+		}
 		suggestion := repo.DocReportSuggestion{ID: "suggest-fixture", ReportID: id, ProjectID: p.ID, RequestedBy: users["writer"].ID, Status: "pending", Kind: "write", ExpiresAt: time.Now().UTC().Add(time.Minute)}
 		binding := repo.DocReportBinding{ID: "binding-fixture", ReportID: id, ProjectID: p.ID, OwnerUserID: users["writer"].ID, Sharing: "project", Mode: "allowlist", Status: "pending_approval", RowVersion: 1}
 		if err := st.DB.Create(&suggestion).Error; err != nil {
@@ -137,19 +145,33 @@ func TestDocReportACLMatrix(t *testing.T) {
 		// Every registered report route receives a request for an existing
 		// resource in this synthetic project from a signed-in non-member.
 		for _, route := range g.Routes() {
-			resource := m.ID
-			if strings.Contains(route.Path, "/doc-report-suggestions/") {
-				resource = suggestion.ID
+			resource := ""
+			if strings.Contains(route.Path, ":resource") {
+				collection := strings.Split(route.Path, "/")[2]
+				resource = map[string]string{"doc-report-materials": m.ID, "doc-report-suggestions": suggestion.ID, "doc-report-knowledge": binding.ID, "doc-report-comments": comment["id"].(string), "doc-report-learnings": learning.ID}[collection]
+				if resource == "" {
+					t.Fatalf("missing resource fixture for %s", route.Path)
+				}
 			}
-			if strings.Contains(route.Path, "/doc-report-knowledge/") {
-				resource = binding.ID
+			target := strings.NewReplacer(":projectId", p.ID, ":id", id, ":userId", strconv.FormatInt(users["writer"].ID, 10), ":sid", d0["sections"].([]any)[0].(map[string]any)["sectionId"].(string), ":ref", "v1", ":resource", resource).Replace(route.Path)
+			if strings.Contains(target, ":") {
+				t.Fatalf("missing fixture for %s", route.Path)
 			}
-			if strings.Contains(route.Path, "/doc-report-comments/") {
-				resource = comment["id"].(string)
-			}
-			target := strings.NewReplacer(":projectId", p.ID, ":id", id, ":userId", strconv.FormatInt(users["writer"].ID, 10), ":sid", d0["sections"].([]any)[0].(map[string]any)["sectionId"].(string), ":ref", "rev-1", ":resource", resource).Replace(route.Path)
+			req("platform", route.Method, target, map[string]string{"projectId": p.ID, "markdown": "Synthetic"}, 404)
 			req("outsider", route.Method, target, map[string]string{"projectId": p.ID, "markdown": "Synthetic"}, 404)
 		}
+		approve := map[string]any{"rowVersion": 1, "scope": "platform", "audience": "both", "decision": "approve"}
+		decision := "/api/doc-report-learnings/" + learning.ID + "/decide"
+		req("owner", "POST", decision, approve, 403)
+		req("token", "POST", decision, approve, 403)
+		req("reviewer", "POST", path+"/releases/v1/rsi", map[string]string{}, 403)
+		req("token", "POST", path+"/releases/v1/rsi", map[string]string{}, 403)
+		if err := st.SetUserPlatformRole(users["owner"].ID, domain.PlatformRoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		req("owner", "POST", decision, approve, 400)
+		approve["confirmNoConfidentialData"] = true
+		req("owner", "POST", decision, approve, 200)
 	})
 	t.Setenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ", "true")
 	req("platform", "GET", path, nil, 200)

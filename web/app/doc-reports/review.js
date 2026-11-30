@@ -13,6 +13,7 @@ window.docReportReviewUI = function ({
   reportPath,
   showError,
   createPanel,
+  learning,
 }) {
   function select(title, entries) {
     const n = el('select');
@@ -359,6 +360,7 @@ window.docReportReviewUI = function ({
     if (!isCurrent()) return;
     root.append(history(data, path));
     if (s.released) {
+      root.append(learning.release(data, s), learning.learnings(space, id));
       const source = data.releases.find((r) => r.label === s.label);
       if (source && data.allowedActions.includes('start_draft')) {
         const key = crypto.randomUUID();

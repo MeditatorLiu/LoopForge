@@ -47,6 +47,7 @@ func (b DocReportBinding) Ref() domain.KnowledgeRef {
 }
 
 type DocReportSuggestion struct {
+	LearningIDs              []string                         `gorm:"serializer:json;type:text" json:"learningIds,omitempty"`
 	CitationWritebackPending bool                             `json:"-"`
 	ID                       string                           `gorm:"size:64;primaryKey" json:"id"`
 	ReportID                 string                           `gorm:"size:64;index:idx_dr_suggestion_report" json:"reportId"`

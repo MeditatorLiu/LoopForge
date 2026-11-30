@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,9 +31,23 @@ func setDocReportAIForTest(t *testing.T, fn reportAIFunc) {
 }
 func syntheticReportAI(ctx context.Context, kind, model, system, prompt string, user domain.User) (string, domain.TokenUsage, error) {
 	usage := domain.TokenUsage{InputTokens: 12, OutputTokens: 8}
+	if kind == "rsi" {
+		var ev []docreport.CycleEvidence
+		if err := json.Unmarshal([]byte(prompt), &ev); err != nil || len(ev) == 0 {
+			return "", usage, fmt.Errorf("missing synthetic release evidence")
+		}
+		raw, err := json.Marshal(docreport.RSIOutput{Skills: []docreport.LearningCandidate{{Title: "核对来源的步骤", Description: "合成校审方法", Body: "逐项核对来源并保留确认记录。", Audience: "both", Rationale: "本轮校审补充了来源。", EvidenceRefs: []string{ev[0].Ref}, SuggestedScope: "project"}}})
+		return string(raw), usage, err
+	}
 	out := docreport.AIOutput{Text: "合成写作建议"}
 	for _, line := range strings.Split(prompt, "\n") {
 		key, body, _ := strings.Cut(line, " ")
+		if key == "approved_learning" {
+			var guide docreport.Guidance
+			if json.Unmarshal([]byte(body), &guide) == nil {
+				out.Text += " " + guide.Body
+			}
+		}
 		if key == "source" {
 			var s docreport.Source
 			if json.Unmarshal([]byte(body), &s) == nil {
