@@ -74,9 +74,12 @@ test('creator assigns the team, two writers reconcile an edit, reviewer receives
     await peer.getByRole('button', { name: '保存合并后的修改' }).click();
     await peer.getByRole('button', { name: '预览', exact: true }).click();
     await expect(peer.locator('article strong')).toHaveText('共同结论');
+    await expect(peer.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 251)');
     await peer.screenshot({ path: info.outputPath('report-light.png') });
     await peer.getByRole('button', { name: '切换明暗主题' }).click();
     await expect(peer.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(peer.locator('body')).toHaveCSS('background-color', 'rgb(17, 17, 20)');
+    await expect(peer.getByLabel('章节正文')).toHaveCSS('background-color', 'rgb(20, 20, 23)');
     await peer.screenshot({ path: info.outputPath('report-dark.png') });
     await peer.getByRole('button', { name: '送审', exact: true }).click();
     await expect(peer.getByText(/送审版本 rev-1/)).toBeVisible();
