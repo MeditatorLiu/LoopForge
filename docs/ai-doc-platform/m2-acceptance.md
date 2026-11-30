@@ -1,0 +1,70 @@
+# M2 本地候选复验
+
+2026-12-01，`ai-doc-platform`。固定代码与测试候选 `1504f4423a4603edabb3bbde63433390bf1e8f41`。核心实现 `0e0705b` 直接继承 M1 的交审快照 `277bb5e`，`1ccdc5d` 补上正式版页面的对比、衍生入口及三栏工作区，`1504f44` 补充全部注册路由的外部隔离和真实会话撤回、归档测试。M2 已完成下列工程验证，等待 Claude 和 Antigravity 独立复核。M1 的双审结论由协调方另行登记。
+
+## 从工作台核对
+
+1. 用项目创建者账号打开左栏「业务报告」，创建项目、开启报告空间、分配编写和校审角色。在报告上指定两名编写人和两名校审人，可兼任。用另一个编写账号打开同一报告。
+2. 合并同章节的并行修改并送审。校审人从「待我处理」打开，认领后直接改正文。选择「交接校审」，第二位校审人认领后应能看到改动。完成校审，过程版本保留送审前的 `rev-1` 和修订后的 `rev-2`。
+3. 编写人展开「正式定稿」，核对来源、未解决评论及版本号，勾选确认后发布 `v1`。打开「查看正式版 v1」并下载文件。「版本与对比」可并排对照送审稿与正式版。正式版页面也可选择「以此版本衍生新报告」，指定标题及分工后创建。
+4. 开启下一版草稿，再送审。校审人写本轮评论或退回意见后退回。编写人点「继续编写」即可修改、再送审，完成校审后选择小版本 `v1.1`。也可在退回页核对意见，明确勾选无需再次校审后定稿。管理员启用「退回后必须再次校审」时，退回页只提供继续编写。正式版本保留其章节、署名、标题与发布时间。
+5. 在项目页新建另一份报告，选择 `v1.1` 作为来源。修改新报告后回读原 `v1` 和 `v1.1`。在项目页和报告页都能上传过程资料，项目成员可读取原件或提取文本。Markdown 和打印版 HTML 可从版本页下载，过程稿带 DRAFT 标志。
+
+## 隔离测试结果
+
+| 检查 | 本机结果 | 覆盖内容 |
+|---|---|---|
+| `TestDocReportLifecycle` | 通过 | 两编写、两人交接校审，`rev-1…rev-5`、`v1 → v1.1 → v2`，修订再送审、带确认直接定稿、严格复审开关、同项目衍生与跨项目 404 |
+| `TestDocReportImmutability` 和完整性校验 | 通过 | Go AST 检查 repo 的 GORM 模型写路径。合成库中模拟内容损坏后读取正式版返回 `500 integrity_error` |
+| MySQL 8，手工 SQL 与增量迁移 | 通过 | 在空库按序执行 050 和 051，增量迁移前后对比 13 张报告表的 DDL。章节写与送审、校审认领、接近项目配额的两个上传并发运行 |
+| 资料与导出 | 通过 | TXT、Markdown、DOCX 文本提取，PDF 保留原件，UTF-8 边界截断，超限、软删除与清除后配额，下载响应头、编号脚注及草稿标识 |
+| 平台二进制、MySQL 8、真实 HTTP | 通过 | 创建四个独立会话。项目外账号读资料和导出均为 404，分配的校审人使用个人 Bearer token 认领返回 403；有效交互会话完成全流程 |
+| 注册路由逐项隔离 | 通过 | 从真实 Gin 注册表枚举，使用有效的合成项目、章节、正式流程中的送审稿、材料和评论 ID，请求账号均为已登录的项目外用户，所有报告路由返回 404 |
+| 真实 Chrome | 通过 | SQLite 路由夹具及另一次实际平台二进制 + MySQL 各运行同一 Playwright 场景。三浏览器上下文从主导航创建项目、冲突合并、校审改稿退回、勾选确认、下载正式 HTML、并排对照、从历史正式版衍生新报告、开启下一版、上传及共享资料 |
+| `go vet ./...` 与报告定向 `go test -race` | 通过 | 固定实现提交。MySQL 并发单独在真实数据库上运行 |
+| `npm --prefix webtest test` | 通过 | 508/508 |
+| 六包 Go 回归 | failed | docreport、domain、repo、web、docs/api 通过。HTTP 包的浏览器推流测试超时，见下文 |
+| 原样运行 `e2e/local.sh api/76-doc-reports.test.mjs` | not-run | 实际执行并通过的是下方仅绑定回环地址的副本 |
+| 全平台 `e2e/local.sh all` | not-run | 此次只运行报告这一条业务线 |
+
+在核心快照 `0e0705b` 上完整运行六包时，`TestBrowserStreamPushesFramesAndRunsCommands` 在 `internal/httpapi/browser_stream_test.go:102` 等待 WebSocket 返回状态时发生 `i/o timeout`。在单独临时目录运行 `go test -count=1 -skip '^TestBrowserStreamPushesFramesAndRunsCommands$' ./internal/httpapi` 通过（223.443 秒）。[M1 的同环境基线对照](m1-acceptance.md#全包门禁与基线对照)记录了未经修改的上游 `83e6af8` 在同一行的同类超时。之后的前端与测试补充提交已分别复验嵌入资源、Chrome、实际二进制 API 和报告权限矩阵。
+
+## 复验命令
+
+工程要求 Go 1.26.11。前端依赖与嵌入资源准备方式见 [M1 复验记录](m1-acceptance.md)。从仓库根目录运行下列命令。浏览器测试启动回环端口、创建合成账号及独立 SQLite 数据库，可选的截图目录需事先存在。
+
+```sh
+go vet ./...
+go test -count=1 ./internal/docreport ./internal/domain ./internal/repo ./internal/httpapi ./web ./docs/api
+go test -race -count=1 ./internal/docreport ./internal/repo -run 'DocReport|RestrictedMarkdown|ExtractReport'
+npm --prefix webtest test
+DOC_REPORT_BROWSER_TEST=1 E2E_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  go test -count=1 -v ./internal/httpapi -run '^TestDocReport'
+```
+
+MySQL 迁移与并发可按 [M1 的一次性 MySQL 8 命令](m1-acceptance.md#一次性-mysql-8)创建空数据库。M2 的同名 Go 用例会依次执行 050、051 并覆盖新增竞争条件，DSN 必须指向空的合成测试库。
+
+实际二进制 API 场景使用仓库的 `e2e/local.sh`。本机通过临时副本把监听限定为回环地址。如下在仓库根目录可重建这份副本，端口需空闲。脚本自带的临时仓库和个人 token 只用于测试数据。
+
+```sh
+report_runner=$(mktemp /tmp/loopforge-report.XXXXXX)
+python3 - "$report_runner" <<'PY'
+from pathlib import Path
+import shlex, sys
+s = Path("e2e/local.sh").read_text()
+s = s.replace('cd "$(dirname "$0")"', "cd " + shlex.quote(str(Path("e2e").resolve())))
+Path(sys.argv[1]).write_text(s.replace('"0.0.0.0:$PORT"', '"127.0.0.1:$PORT"'))
+PY
+env -u AGENTFLOW_E2E_CLI_KEY -u AGENTFLOW_E2E_CODEBUDDY_API_KEY \
+  AGENTFLOW_E2E_KEEP=0 AGENTFLOW_E2E_LOCAL_PORT=18487 AGENTFLOW_E2E_LOCAL_MYSQL_PORT=33488 \
+  AGENTFLOW_E2E_LOCAL_MYSQL_CONTAINER="loopforge-report-test-$$" \
+  bash "$report_runner" api/76-doc-reports.test.mjs
+```
+
+实际二进制的 Chrome 复验复用了相同启动过程，在测试分发处运行 `node node_modules/@playwright/test/cli.js test --config=<临时配置> 05-doc-reports.spec.mjs`。配置指定本仓库的 `e2e/ui`、系统 Chrome、单个 worker 和临时截图目录。该场景通过真实密码会话自行建立身份。
+
+## 双审关注点
+
+- 两项可逆设置保持方案默认值。提交者默认不能自审，退回后允许编写人明确确认定稿。每个正式版本记录发布人、是否从退回态发布及当时未解决评论数。本轮校审直接改稿由冻结修订承载。
+- 同一报告从正式版开启新草稿时，沿用章节 ID 的章节递增版本，避免旧编辑请求覆盖新草稿。新建报告的章节从版本 1 开始。过程资料配额包含软删除但尚未清除的字节。
+- 项目锁覆盖同项目写入、成员复查和资料配额。并发正确性已验证，大项目吞吐、不同系统的打印分页及用户实际打印设备尚未测量。HTML 下载与内容已验证。全平台 `e2e/local.sh all`、知识库及 AI 写作（M3）、发版后 RSI（M4）不在这次结果中。
