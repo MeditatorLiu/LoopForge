@@ -23,9 +23,16 @@ import (
 
 // Run the real platform router on an ephemeral loopback port, with an
 // independent SQLite database. No bench secrets, tokens or local deployment.
-func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, false) }
-func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, true) }
-func runReportBrowser(t *testing.T, ai bool) {
+func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, "05-doc-reports.spec.mjs") }
+func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, "06-report-ai.spec.mjs") }
+func TestDocReportLocalWordBrowser(t *testing.T) {
+	if os.Getenv("DOC_REPORT_TEST_WORD") != "1" {
+		t.Skip("set DOC_REPORT_TEST_WORD=1 to verify the local Word converter")
+	}
+	runReportBrowser(t, "07-report-word.spec.mjs")
+}
+func runReportBrowser(t *testing.T, spec string) {
+	ai := spec == "06-report-ai.spec.mjs"
 	if os.Getenv("DOC_REPORT_BROWSER_TEST") != "1" {
 		t.Skip("set DOC_REPORT_BROWSER_TEST=1 to run local API and browser checks")
 	}
@@ -92,7 +99,7 @@ func runReportBrowser(t *testing.T, ai bool) {
 		}
 		t.Logf("%s", out)
 	}
-	if !ai {
+	if spec == "05-doc-reports.spec.mjs" {
 		run("--test", "api/76-doc-reports.test.mjs")
 	}
 	// This scenario provisions its own identities; no suite-level user or token.
@@ -110,10 +117,6 @@ func runReportBrowser(t *testing.T, ai bool) {
 	conf := "module.exports={testDir:" + strconv.Quote(filepath.Join(e2e, "ui")) + ",timeout:90000,outputDir:" + strconv.Quote(outDir) + ",use:{launchOptions:{executablePath:process.env.E2E_CHROMIUM}}}"
 	if err = os.WriteFile(config, []byte(conf), 0600); err != nil {
 		t.Fatal(err)
-	}
-	spec := "05-doc-reports.spec.mjs"
-	if ai {
-		spec = "06-report-ai.spec.mjs"
 	}
 	run("node_modules/@playwright/test/cli.js", "test", "--config", config, spec)
 }

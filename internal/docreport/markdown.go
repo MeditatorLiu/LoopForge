@@ -13,10 +13,11 @@ type block struct {
 	children  []block
 }
 type Document struct {
-	citation func(string) string
-	blocks   []block
-	source   string
-	warnings []string
+	plainLinks bool
+	citation   func(string) string
+	blocks     []block
+	source     string
+	warnings   []string
 }
 type PreviewResult struct {
 	HTML string   `json:"html"`
@@ -141,6 +142,10 @@ func (d *Document) inline(s string) string {
 		case idx[8] >= 0:
 			u, err := url.Parse(s[idx[10]:idx[11]])
 			if err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" {
+				if d.plainLinks {
+					out.WriteString(esc(4) + "（" + esc(5) + "）")
+					continue
+				}
 				out.WriteString(`<a rel="noreferrer" href="` + esc(5) + `">` + esc(4) + "</a>")
 			} else {
 				out.WriteString(esc(0))

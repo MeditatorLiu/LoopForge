@@ -185,6 +185,10 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		}
 		switch v := result.(type) {
 		case repo.DocReportSnapshot:
+			if op == "export" && q.Format == "docx" {
+				sendReportWord(c, v)
+				return
+			}
 			if c.Query("render") == "1" {
 				rendered := make([]string, len(v.Sections))
 				for i, sec := range v.Sections {
@@ -192,8 +196,9 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 				}
 				c.JSON(200, struct {
 					repo.DocReportSnapshot
-					Rendered []string `json:"rendered"`
-				}{v, rendered})
+					Rendered            []string `json:"rendered"`
+					WordExportAvailable bool     `json:"wordExportAvailable,omitempty"`
+				}{v, rendered, v.Released && reportWordAvailable()})
 				return
 			}
 		case repo.DocReportDownload:

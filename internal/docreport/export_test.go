@@ -31,3 +31,14 @@ func TestDocReportExport(t *testing.T) {
 		}
 	}
 }
+
+func TestDocReportWordFilename(t *testing.T) {
+	for title, want := range map[string]string{" ../中文 / 报告:\n甲 ": "中文 报告 甲-v2.1.docx", "..": "报告-v2.1.docx", "CON": "CON-v2.1.docx"} {
+		if got := WordFilename(title, "v2.1"); got != want {
+			t.Errorf("%q: %q", title, got)
+		}
+	}
+	if n := len(WordFilename(strings.Repeat("字", 200), "v20.12")); n > 210 {
+		t.Fatal(n)
+	}
+}

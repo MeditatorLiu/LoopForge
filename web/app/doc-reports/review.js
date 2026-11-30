@@ -369,7 +369,13 @@ window.docReportReviewUI = function ({
       );
       root.append(credits);
     }
-    root.append(downloads(path, ref));
+    const files = downloads(path, ref);
+    if (s.released) {
+      if (s.wordExportAvailable)
+        files.append(link('下载可编辑 Word', path + '/revisions/' + code(ref) + '/export?format=docx'));
+      else files.append(el('small', '此服务器尚未配置 Word 导出。'));
+    }
+    root.append(files);
     const [data, space] = await Promise.all([api(path), api(spacePath(s.projectId))]);
     if (!isCurrent()) return;
     root.append(history(data, path));

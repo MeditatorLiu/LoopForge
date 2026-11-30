@@ -56,13 +56,14 @@ func exportMarkdown(body string, cite func(string) string) string {
 func Export(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string) (string, string) {
 	return ExportWithSources(title, label, at, writers, reviewers, official, sections, format, nil)
 }
-func ExportWithSources(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string, labels map[string]string) (string, string) {
-	sourceLabel := func(id string) string {
-		if v := strings.Join(strings.Fields(labels[id]), " "); v != "" {
-			return v + " · " + id
-		}
-		return id
+func sourceLabel(id string, labels map[string]string) string {
+	if v := strings.Join(strings.Fields(labels[id]), " "); v != "" {
+		return v + " · " + id
 	}
+	return id
+}
+
+func ExportWithSources(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string, labels map[string]string) (string, string) {
 	var out strings.Builder
 	var sources []string
 	indices := map[string]int{}
@@ -93,7 +94,7 @@ func ExportWithSources(title, label string, at time.Time, writers, reviewers str
 		if len(sources) > 0 {
 			out.WriteString("<h2>参考来源</h2><ol>")
 			for i, id := range sources {
-				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(sourceLabel(id)))
+				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(sourceLabel(id, labels)))
 			}
 			out.WriteString("</ol>")
 		}
@@ -110,7 +111,7 @@ func ExportWithSources(title, label string, at time.Time, writers, reviewers str
 	if len(sources) > 0 {
 		out.WriteString("\n## 参考来源\n\n")
 		for i, id := range sources {
-			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;").Replace(sourceLabel(id)))
+			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;").Replace(sourceLabel(id, labels)))
 		}
 	}
 	return out.String(), "text/markdown; charset=utf-8"

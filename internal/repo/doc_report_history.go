@@ -152,6 +152,9 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 		b, err := w.snapshot(q.To)
 		return DocReportComparison{From: a, To: b}, err
 	}
+	if op == "export" && q.Format == "docx" && (q.Ref == "draft" || strings.HasPrefix(q.Ref, "rev")) {
+		return nil, drError(400, "word_release_required")
+	}
 	s, err := w.snapshot(q.Ref)
 	if err != nil {
 		return nil, err
@@ -159,18 +162,29 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 	if op == "snapshot" {
 		return s, nil
 	}
-	if q.Format != "html" && q.Format != "md" {
+	if q.Format == "docx" && !s.Released {
+		return nil, drError(400, "word_release_required")
+	}
+	if q.Format != "html" && q.Format != "md" && q.Format != "docx" {
 		return nil, drError(400, "invalid_format")
 	}
 	if err = w.event("export", s.Label, "", ""); err != nil {
 		return nil, err
 	}
+	if q.Format == "docx" {
+		// Convert the authorized, frozen snapshot after this transaction closes.
+		return s, nil
+	}
+	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, s.SourceLabels())
+	return DocReportDownload{Name: w.report.ID + "-" + s.Label + "." + q.Format, Mime: mime, Data: []byte(data)}, nil
+}
+
+func (s DocReportSnapshot) SourceLabels() map[string]string {
 	labels := map[string]string{}
 	for _, sec := range s.Sections {
 		for _, source := range s.Sources[sec.ID] {
 			labels[source.Marker] = source.Title
 		}
 	}
-	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, labels)
-	return DocReportDownload{Name: w.report.ID + "-" + s.Label + "." + q.Format, Mime: mime, Data: []byte(data)}, nil
+	return labels
 }
