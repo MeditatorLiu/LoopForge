@@ -25,10 +25,14 @@ test('download the frozen water report and compare its reviewed supplement', asy
       expectedStateVersion: data.report.stateVersion, idempotencyKey: randomUUID(), ...extra,
     });
   };
+  const address = 'https://example.invalid/records?batch=first&section=mid';
+  const inline = '**首批复核**，*签收数量*，批次 `演练采一`。';
+  const sampleLink = '[采样说明](' + address + ')';
   await req(writer, 'PUT', section, {
     baseVersion: 1, heading: '监测结论',
     body: [
       '【演练用合成报告】本月完成三个断面的复测，首批共四十五份，样品数量与交接记录一致。[[cite:field_log]]',
+      inline + '见' + sampleLink + '。相对路径示例：[本地附件](notes.txt)。',
       '## 采样与复核', '- 采样员按断面登记样品。\n- 校审人核对交接数量。',
       '| 断面 | 样品数 |\n| --- | --- |\n| 上游 | 12 |\n| 中游 | 18 |\n| 下游 | 15 |',
       '> 现场记录采用当地时间，汇总时统一核对日期。',
@@ -118,6 +122,12 @@ test('download the frozen water report and compare its reviewed supplement', asy
   await expect(page).toHaveURL(/\/v\/v1$/);
   const unresolved = '〔未核实来源 · field_log〕';
   await expect(page.locator('article').first()).toContainText(unresolved);
+  const sectionPreview = page.locator('article').first();
+  await expect(sectionPreview.locator('strong')).toHaveText('首批复核');
+  await expect(sectionPreview.locator('em')).toHaveText('签收数量');
+  await expect(sectionPreview.locator('code')).toHaveText('演练采一');
+  await expect(sectionPreview.getByRole('link', { name: '采样说明' })).toHaveAttribute('href', address);
+  await expect(sectionPreview.getByRole('link', { name: '本地附件' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('frozen-references.png'), fullPage: true });
   for (const [format, name] of [['md', '下载 Markdown'], ['html', '下载打印版 HTML']]) {
     const saved = info.outputPath('v1.' + format);
@@ -128,17 +138,24 @@ test('download the frozen water report and compare its reviewed supplement', asy
     expect(text).toContain(unresolved);
     expect(text).not.toContain('累计四十七份');
     if (format === 'md') {
+      expect(text).toContain(inline);
+      expect(text.replaceAll('&amp;', '&')).toContain(sampleLink);
+      expect(text).toContain('\\[本地附件](notes.txt)');
+      expect(text).toContain('| 断面 | 样品数 |\n| --- | --- |');
       expect(Array.from(text.matchAll(/\[\^(\d+)\](?!:)/g), (m) => m[1])).toEqual(['1', '2', '2', '1']);
       expect(text.split('\n').filter((line) => /^\[\^\d+\]: /.test(line)))
         .toEqual(labels.map((label, i) => '[^' + (i + 1) + ']: ' + label));
     } else {
+      expect(text).toContain('<strong>首批复核</strong>，<em>签收数量</em>，批次 <code>演练采一</code>');
       const html = await page.evaluate((text) => {
         const doc = new DOMParser().parseFromString(text, 'text/html');
         return {
+          link: [...doc.querySelectorAll('a')].find((a) => a.textContent === '采样说明')?.getAttribute('href'),
           markers: [...doc.querySelectorAll('sup a')].map((a) => a.getAttribute('href')),
           labels: [...doc.querySelectorAll('li[id]')].map((li) => li.textContent),
         };
       }, text);
+      expect(html.link).toBe(address);
       expect(html.markers).toEqual(['#source-1', '#source-2', '#source-2', '#source-1']);
       expect(html.labels).toEqual(labels);
     }
@@ -167,6 +184,10 @@ test('download the frozen water report and compare its reviewed supplement', asy
     const nodes = (name) => Array.from(doc.getElementsByTagNameNS(word, name));
     return {
       text: nodes('p').map((p) => p.textContent).join('\n'),
+      runs: nodes('r').filter((r) => ['首批复核', '签收数量', '演练采一'].includes(r.textContent))
+        .map((r) => ({ text: r.textContent, bold: r.getElementsByTagNameNS(word, 'b').length > 0,
+          italic: r.getElementsByTagNameNS(word, 'i').length > 0,
+          style: r.getElementsByTagNameNS(word, 'rStyle')[0]?.getAttributeNS(word, 'val') })),
       tables: nodes('tbl').length,
       lists: nodes('numPr').length,
     };
@@ -175,6 +196,12 @@ test('download the frozen water report and compare its reviewed supplement', asy
     'v1', '参考来源', unresolved, ...labels]) expect(body.text).toContain(expected);
   expect(body.text.match(/\[\d+\]/g)).toEqual(['[1]', '[2]', '[2]', '[1]']);
   expect(body.text.indexOf(labels[0])).toBeLessThan(body.text.indexOf(labels[1]));
+  expect(body.text).toContain('采样说明（' + address + '）');
+  expect(body.runs).toEqual(expect.arrayContaining([
+    expect.objectContaining({ text: '首批复核', bold: true }),
+    expect.objectContaining({ text: '签收数量', italic: true }),
+    expect.objectContaining({ text: '演练采一', style: 'VerbatimChar' }),
+  ]));
   expect(body.tables).toBe(1);
   expect(body.lists).toBeGreaterThan(0);
   expect(body.text).not.toContain('累计四十七份');
@@ -185,10 +212,15 @@ test('download the frozen water report and compare its reviewed supplement', asy
   await page.goto(cfg.base + '/app/doc-reports.html#/r/' + data.report.id + '/v/v1.1');
   await expect(page.locator('article').first()).toContainText(update);
   await expect(page.getByRole('listitem').filter({ hasText: '补测交接单.txt' })).toBeVisible();
-  const minorDownload = page.waitForEvent('download');
-  await page.getByRole('link', { name: '下载打印版 HTML' }).click();
-  const minorFile = info.outputPath('v1.1.html');
-  await (await minorDownload).saveAs(minorFile);
-  const html = await readFile(minorFile, 'utf8');
-  for (const expected of ['v1.1', '首批共四十五份', update, '补测交接单.txt']) expect(html).toContain(expected);
+  for (const [format, name] of [['md', '下载 Markdown'], ['html', '下载打印版 HTML']]) {
+    const pending = page.waitForEvent('download');
+    await page.getByRole('link', { name }).click();
+    const saved = info.outputPath('v1.1.' + format);
+    await (await pending).saveAs(saved);
+    const text = await readFile(saved, 'utf8');
+    for (const expected of ['v1.1', '首批共四十五份', update, '补测交接单.txt']) expect(text).toContain(expected);
+    if (format === 'md') expect(text).toContain(inline);
+  }
+  expect(await req(reviewer, 'GET', path + '/revisions/v1')).toEqual(frozen);
+  expect(await req(reviewer, 'GET', path + '/revisions/v1.1')).toEqual(minor);
 });

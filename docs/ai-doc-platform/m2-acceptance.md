@@ -86,4 +86,34 @@ DOC_REPORT_BROWSER_TEST=1 \
   go test -count=1 -v ./internal/httpapi -run '^TestDocReportLocalReleaseCommentsBrowser$'
 ```
 
-**另行待验证**：Gemini 提示 Markdown 导出可能损失排版。此项尚待用固定正文、导出原文及预期版式单独对照，本次只处理定稿确认。
+本次定稿修复单独登记了 Gemini 的 Markdown 排版反馈。后续使用固定正文和实际下载进行的核实见下一节。
+
+## Markdown 链接与行内格式对照
+
+2026-12-01 在应用提交 `d428d81` 复核上一节的 Markdown 待验项。合成水利报告由编写人送审、校审人认领确认后发布 v1；补测稿经退回、修改、再次校审后发布 v1.1。两次使用同一格式样段和一张三行数据表，手动降级样例选用相对路径。HTTPS 地址只作离线比对。
+
+~~~md
+**首批复核**，*签收数量*，批次 `演练采一`。见[采样说明](https://example.invalid/records?batch=first&section=mid)。相对路径示例：[本地附件](notes.txt)。
+~~~
+
+| 实际检查 | 结果 |
+|---|---|
+| Chrome 下载 v1.md、v1.1.md | 文件中有星号、反引号、管道表格与 Markdown 链接。用 Pandoc 3.13 的 GFM 加脚注模式离线重读，均解析出粗体、斜体、代码、1 张表及 1 个活动链接；目标中的两个查询参数与原文相同。相对路径保留为文字。 |
+| 冻结引用与版本 | v1 的两份来源在正文中共引用 4 次；v1.1 增加补测单，共引用 5 次。未知来源有文字标识。下载后两版的完整快照响应与导出前逐字段相同，包含正文和内容哈希。 |
+| 正式版页面与下载的 HTML | v1 页面和 HTML 均有对应的强调、代码与 HTTPS 锚点。v1.1 HTML 保留首批 45 份、新累计 47 份及补测出处。 |
+| 实际下载的 v1.docx | 正文 XML 中有粗体、斜体、代码字符样式和原生表格；已核对引用编号。链接展示为“采样说明（地址）”，包内外部关系为 0，符合现有可编辑 Word 导出约定。未打开桌面 Word。 |
+
+此样例没有复现“Markdown 下载把安全链接与行内格式变成纯文本”。`internal/docreport/export.go` 的 `exportMarkdown` 已保留这些受支持的标记；`internal/docreport/word.go` 的 `WordHTML` 则明确要求链接以文字交付。历史提交 `380b2d0` 的导出源码也保留基础标记；本轮的实际下载结论限于 `d428d81`。本次仅补测试与验收记录。
+
+### 复跑
+
+在仓库根目录使用已配置的 Go、e2e 依赖、本机 Chrome、Pandoc 和 unzip。回放使用临时 SQLite、本地模型替身和合成文本。
+
+```sh
+out=$(mktemp -d)
+DOC_REPORT_BROWSER_TEST=1 DOC_REPORT_TEST_WORD=1 DOC_REPORT_BROWSER_OUTPUT="$out" \
+  E2E_CHROMIUM='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  go test -count=1 -v ./internal/httpapi -run '^TestDocReportLocalWordBrowser$'
+```
+
+在输出目录找到下载文件，用 `pandoc --sandbox --from=gfm+footnotes --to=native < v1.md` 离线查看 `Strong`、`Emph`、`Code`、`Link`、`Table` 和 `Note` 节点。对 `v1.1.md` 重复检查。候选审批与并发定稿的独立回归入口分别为 `TestDocReportLocalAIBrowser`、`TestDocReportLocalReleaseCommentsBrowser`。
