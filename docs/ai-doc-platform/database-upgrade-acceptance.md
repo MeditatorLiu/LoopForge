@@ -71,6 +71,8 @@ UNION ALL SELECT name, digest FROM reports ORDER BY name;
 
 第四库从同一旧备份恢复，先让新版 `repo.Open` 建表，再执行 050、051。050 的 `CREATE TABLE IF NOT EXISTS` 跳过已有表；051 第一条 `ALTER TABLE doc_reports ADD release_major …` 返回 **MySQL 1060，Duplicate column name 'release_major'**。演练在首个错误处停止。同样的文件也不能作为整批可重放的升级脚本。
 
+**运维遇到 1060 时立即停止整个批次。不可跳过语句、跳过文件或使用 `--force` 强制续跑。** 先保全当前库和已执行记录，在独立副本核对结构与数据。恢复升级前备份只能返回备份时点，无法凭这份备份找回之后的写入。
+
 独立对照这两种建表顺序，18 张表中有 7 张的 `SHOW CREATE TABLE` 文本不同，均有列排列顺序差异，包括 `doc_reports.release_major` 和 `doc_report_revisions.title`。逐表比较，定义行排序并去除行末逗号后相同。逐列属性、默认值、字符集、索引列顺序和唯一性、约束及表选项也相同。这一结论只适用于上述固定版本的完整启动。
 
 - **只有升级前的数据需要保留**时，可在独立库恢复升级前备份，重新走 SQL 优先的路径，验收后再决定是否切换。
