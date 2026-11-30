@@ -25,6 +25,11 @@ import (
 // independent SQLite database. No bench secrets, tokens or local deployment.
 func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, "05-doc-reports.spec.mjs") }
 func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, "06-report-ai.spec.mjs") }
+func TestDocReportLocalWaterPilotBrowser(t *testing.T) {
+	t.Setenv("DOC_REPORT_WATER_PILOT", "1")
+	setDocReportAIForTest(t, syntheticReportAI)
+	runReportBrowser(t, "10-water-pilot.spec.mjs")
+}
 func TestDocReportLocalViewportBrowser(t *testing.T) {
 	runReportBrowser(t, "08-report-viewport.spec.mjs")
 }
