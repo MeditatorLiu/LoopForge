@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +112,31 @@ func TestDocReportACLMatrix(t *testing.T) {
 	req("writer", "POST", path+"/actions/submit", submit, 200)
 	req("writer", "PUT", section, edit, 409)
 	req("reviewer", "GET", path, nil, 200)
+	t.Run("AllReportRoutesIsolateProjectData", func(t *testing.T) {
+		comment := req("reviewer", "POST", path+"/comments", map[string]string{"body": "Synthetic comment"}, 200)
+		material, err := st.DocReportOperation(t.Context(), repo.DocReportActor{ID: users["writer"].ID}, "upload", repo.DocReportRequest{ProjectID: p.ID, ReportID: id, Upload: &repo.DocReportUpload{Name: "notes.txt", Mime: "text/plain", Content: []byte("Synthetic")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf, err := json.Marshal(material)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct{ ID string }
+		if err = json.Unmarshal(buf, &m); err != nil || m.ID == "" {
+			t.Fatal(err)
+		}
+		// Every registered report route receives a request for an existing
+		// resource in this synthetic project from a signed-in non-member.
+		for _, route := range g.Routes() {
+			resource := m.ID
+			if strings.Contains(route.Path, "/doc-report-comments/") {
+				resource = comment["id"].(string)
+			}
+			target := strings.NewReplacer(":projectId", p.ID, ":id", id, ":userId", strconv.FormatInt(users["writer"].ID, 10), ":sid", d0["sections"].([]any)[0].(map[string]any)["sectionId"].(string), ":ref", "rev-1", ":resource", resource).Replace(route.Path)
+			req("outsider", route.Method, target, map[string]string{"projectId": p.ID, "markdown": "Synthetic"}, 404)
+		}
+	})
 	t.Setenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ", "true")
 	req("platform", "GET", path, nil, 200)
 	req("platform", "POST", path+"/actions/submit", submit, 403)

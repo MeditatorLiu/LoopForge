@@ -217,4 +217,12 @@ test('report team drafts, reviews, returns, releases and starts a new report', a
   await req(owner, 'DELETE', '/api/doc-report-materials/' + material.id + '?purge=1');
   const events = await req(writer, 'GET', path + '/events');
   assert.ok(events.some((e) => e.action === 'export'));
+  assert.ok((await req(writer, 'GET', path + '/comments')).some((row) => row.id === c.id));
+  assert.equal((await req(reviewer, 'GET', path + '/revisions')).releases.length, 3);
+  await transition(owner, 'archive');
+  await transition(owner, 'unarchive');
+  await transition(writer, 'start_draft');
+  await transition(writer, 'submit');
+  await transition(writer, 'withdraw');
+  assert.equal(current.report.state, 'drafting');
 });
