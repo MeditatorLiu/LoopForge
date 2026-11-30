@@ -59,7 +59,11 @@ func runReportBrowser(t *testing.T, spec string) {
 	}
 	if ai {
 		t.Setenv("DOC_REPORT_SYNTHETIC_AI", "1")
-		upstream := httptest.NewServer(&fakeKB{})
+		guide, err := os.ReadFile("../../docs/ai-doc-platform/water-pilot/编校约定.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		upstream := httptest.NewServer(&fakeKB{sourceName: "演练编校资料", fileName: "编校约定.txt", document: string(guide)})
 		defer upstream.Close()
 		t.Setenv("DOC_REPORT_FIXTURE_KB_ENDPOINT", upstream.URL+"/mcp")
 	}

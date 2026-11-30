@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { reportTeam } from '../lib/doc-reports.mjs';
+import { fileURLToPath } from 'node:url';
 import { api } from '../lib/api.mjs';
 import { cfg } from '../lib/env.mjs';
 
@@ -21,7 +22,7 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
   ])
     await req(owner, 'PUT', space + '/roles/' + u.id, { roles: [role] });
   const d = await req(owner, 'POST', space + '/reports', {
-    title: '受控模型写作',
+    title: '河流水质 / 月度报告',
     template: 'blank',
     writers: [writer.id],
     reviewers: [reviewer.id],
@@ -42,25 +43,38 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
   const page = await open(writer),
     reader = await open(reviewer),
     admin = await open(owner);
+  const guidance = '按断面分列采集数与签收数，同批次不重复计数。';
+  const hub = cfg.base + '/app/doc-reports.html#/p/' + project.id;
   try {
+    await Promise.all([admin.goto(hub), reader.goto(hub)]);
+    await admin.getByText('过程资料', { exact: true }).click();
+    await admin.getByLabel('选择资料文件').setInputFiles(fileURLToPath(
+      new URL('../../docs/ai-doc-platform/water-pilot/采样记录.txt', import.meta.url),
+    ));
+    await admin.getByRole('button', { name: '上传共享资料' }).click();
+    await expect(admin.getByRole('link', { name: '采样记录.txt', exact: true })).toBeVisible();
+    const [material] = await req(owner, 'GET', space + '/materials');
     await reader.getByText('知识库绑定', { exact: true }).click();
     await reader.getByLabel('知识共享范围').selectOption('project');
-    await reader.getByLabel('研发规范', { exact: true }).check();
+    await reader.getByLabel('演练编校资料', { exact: true }).check();
     await reader.getByRole('button', { name: '保存知识绑定' }).click();
     await expect(reader.getByText('项目共享 · 待批准')).toBeVisible();
     await admin.getByText('知识库绑定', { exact: true }).click();
     await admin.getByRole('button', { name: '批准共享' }).click();
     await expect(admin.getByText('项目共享 · 已启用')).toBeVisible();
-    await page.getByLabel('章节正文').fill('基础段落。');
+    const [binding] = await req(owner, 'GET', space + '/knowledge');
+    await reader.goto(page.url());
+    await page.getByLabel('章节正文').fill('合成河段首批样品四十五份。');
     await page.getByText('AI 写作与校审', { exact: true }).click();
     await page.getByLabel('引用已绑定知识库').check();
+    await page.getByLabel('引用资料 采样记录.txt', { exact: true }).check();
     await page.getByLabel('给 AI 的要求').fill('根据现有段落扩写');
     await page.getByRole('button', { name: '生成写作建议' }).click();
     await expect(page.getByLabel('待采纳正文')).toHaveValue(/合成写作建议 \[\[cite:/);
-    await expect(page.getByLabel('章节正文')).toHaveValue('基础段落。');
+    await expect(page.getByLabel('章节正文')).toHaveValue('合成河段首批样品四十五份。');
     const verified = (await page.getByLabel('待采纳正文').inputValue()).replace(
       '合成写作建议',
-      '编写人核对后采用的段落。',
+      '合成演练：首批采样四十五份。',
     );
     await page.getByLabel('待采纳正文').fill(verified);
     await page.screenshot({ path: info.outputPath('writer-confirmation.png') });
@@ -103,6 +117,9 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await expect(admin.getByText('v1 · 第 1 次 · 候选生成完成')).toBeVisible();
     const reportPath = '/api/doc-reports/' + d.report.id;
     const frozen = await req(writer, 'GET', reportPath + '/revisions/v1');
+    const cited = Object.values(frozen.sources).flat();
+    expect(cited.some((s) => s.kind === 'material' && s.ref === material.id)).toBe(true);
+    expect(cited.some((s) => s.kind === 'knowledge' && s.bindingId === binding.id)).toBe(true);
     const [run] = await req(owner, 'GET', reportPath + '/rsi-runs');
     const evidence = (kind) => run.evidence.filter((e) => e.kind === kind).map((e) => e.text).join(' ');
     expect(evidence('suggestion')).toContain('保留人工稿');
@@ -115,13 +132,10 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await admin.getByRole('button', { name: '确认批准并启用' }).click();
     await expect(admin.getByText('请选择此版本的继承范围。')).toBeVisible();
     await admin.getByLabel('继承范围').selectOption('project');
-    await admin.getByLabel('可复用正文').fill('采纳之前逐项核对资料来源。');
+    await admin.getByLabel('可复用正文').fill(guidance);
     await admin.getByRole('button', { name: '确认批准并启用' }).click();
     await expect(admin.getByText('技能 · 已启用 · 整个项目 · 第 1 版')).toBeVisible();
     await admin.screenshot({ path: info.outputPath('released-learning.png') });
-    await reader.getByText('知识库绑定', { exact: true }).click();
-    await reader.getByRole('button', { name: '撤销绑定' }).click();
-    await expect(reader.getByText('项目共享 · 已撤销')).toBeVisible();
     const [learning] = await req(owner, 'GET', space + '/learnings?status=approved');
     await admin.getByRole('link', { name: '返回报告' }).click();
     await admin.getByText('归档管理', { exact: true }).click();
@@ -129,20 +143,36 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await expect(admin.getByText('已归档', { exact: true })).toBeVisible();
     await admin.getByRole('link', { name: project.name, exact: true }).click();
     await admin.getByText('项目经验与技能', { exact: true }).click();
-    const origin = admin.getByText('来源报告 · 受控模型写作（已归档）');
+    const origin = admin.getByText('来源报告 · 河流水质 / 月度报告（已归档）');
     await expect(origin).toBeVisible();
     const evidenceLabel = admin.locator('small').filter({ hasText: /^依据 / });
     expect((await origin.boundingBox()).y).toBeGreaterThan((await evidenceLabel.boundingBox()).y);
     const other = await req(owner, 'POST', space + '/reports', {
-      title: '复用经验的次份报告',
+      title: '澄湾河段交接复核简报（合成）',
       template: 'blank',
       writers: [writer.id],
       reviewers: [reviewer.id],
     });
     await page.goto(cfg.base + '/app/doc-reports.html#/r/' + other.report.id);
     await page.getByText('AI 写作与校审', { exact: true }).click();
+    await page.getByLabel('引用已绑定知识库').check();
+    await page.getByLabel('引用资料 采样记录.txt', { exact: true }).check();
     await page.getByRole('button', { name: '生成写作建议' }).click();
-    await expect(page.getByLabel('待采纳正文')).toHaveValue(/采纳之前逐项核对资料来源/);
+    await expect(page.getByLabel('待采纳正文')).toHaveValue(new RegExp(guidance));
+    const [reuse] = await req(writer, 'GET', '/api/doc-reports/' + other.report.id + '/ai/suggestions');
+    const proposed = await page.getByLabel('待采纳正文').inputValue();
+    for (const source of [
+      reuse.sources.find((s) => s.kind === 'material' && s.ref === material.id),
+      reuse.sources.find((s) => s.kind === 'knowledge' && s.bindingId === binding.id),
+      reuse.sources.find((s) => s.kind === 'release' && s.title.includes('v1')),
+    ]) {
+      expect(source).toBeDefined();
+      expect(proposed).toContain('[[cite:' + source.marker + ']]');
+    }
+    await reader.goto(hub);
+    await reader.getByText('知识库绑定', { exact: true }).click();
+    await reader.getByRole('button', { name: '撤销绑定' }).click();
+    await expect(reader.getByText('项目共享 · 已撤销')).toBeVisible();
     const denied = await api('GET', space + '/learnings', undefined, {
       cookie: outsider.cookie,
       headers,
@@ -164,7 +194,7 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await page.getByText('AI 写作与校审', { exact: true }).click();
     await page.getByRole('button', { name: '生成写作建议' }).click();
     await expect(page.getByLabel('待采纳正文')).toHaveValue(/^合成写作建议 \[\[cite:rel_/);
-    await expect(page.getByLabel('待采纳正文')).not.toHaveValue(/采纳之前逐项核对资料来源/);
+    await expect(page.getByLabel('待采纳正文')).not.toHaveValue(new RegExp(guidance));
     expect((await req(writer, 'GET', reportPath)).report.state).toBe('archived');
     expect(await req(writer, 'GET', reportPath + '/revisions/v1')).toEqual(frozen);
     const events = await req(owner, 'GET', reportPath + '/events');

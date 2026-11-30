@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -22,9 +23,10 @@ import (
 
 // fakeKB is a stateless mock MCP exposing both read-only and write tools.
 type fakeKB struct {
-	mu    stdsync.Mutex
-	calls []map[string]any
-	auth  []string
+	sourceName, fileName, document string
+	mu                             stdsync.Mutex
+	calls                          []map[string]any
+	auth                           []string
 }
 
 func (f *fakeKB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,13 +64,18 @@ func (f *fakeKB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.calls = append(f.calls, map[string]any{"name": p.Name, "args": p.Arguments})
 		f.mu.Unlock()
+		name, file := cmp.Or(f.sourceName, "研发规范"), cmp.Or(f.fileName, "x.md")
 		switch p.Name {
 		case "kb_list_sources":
-			result = text(map[string]any{"sources": []map[string]any{{"id": "a", "name": "研发规范", "status": "ready", "doc_count": 2}, {"id": "b", "name": "私有草稿", "status": "ready", "doc_count": 1}}})
+			result = text(map[string]any{"sources": []map[string]any{{"id": "a", "name": name, "status": "ready", "doc_count": 2}, {"id": "b", "name": "私有草稿", "status": "ready", "doc_count": 1}}})
 		case "kb_search":
-			result = text(map[string]any{"query": p.Arguments["query"], "mode": "hybrid", "results": []map[string]any{{"source": "a", "source_name": "研发规范", "path": "x.md", "file_name": "x.md", "start_line": 1, "end_line": 3, "snippet": "hit"}}})
+			result = text(map[string]any{"query": p.Arguments["query"], "mode": "hybrid", "results": []map[string]any{{"source": "a", "source_name": name, "path": file, "file_name": file, "start_line": 1, "end_line": 3, "snippet": cmp.Or(f.document, "hit")}}})
 		case "kb_fetch":
-			result = text(map[string]any{"source": p.Arguments["source"], "path": p.Arguments["path"], "lines": []map[string]any{{"number": 1, "text": "# X"}}})
+			var lines []map[string]any
+			for i, line := range strings.Split(strings.TrimSpace(cmp.Or(f.document, "# X")), "\n") {
+				lines = append(lines, map[string]any{"number": i + 1, "text": line})
+			}
+			result = text(map[string]any{"source": p.Arguments["source"], "path": p.Arguments["path"], "lines": lines})
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})

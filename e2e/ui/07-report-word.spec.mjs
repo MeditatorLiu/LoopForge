@@ -6,7 +6,7 @@ import { api, waitFor } from '../lib/api.mjs';
 import { cfg } from '../lib/env.mjs';
 import { reportTeam } from '../lib/doc-reports.mjs';
 
-test('download the published Chinese report after the next draft changes', async ({ page }, info) => {
+test('download the frozen water report and compare its reviewed supplement', async ({ page }, info) => {
   test.skip(process.env.DOC_REPORT_TEST_WORD !== '1', 'requires the local Word converter');
   const { owner, writer, reviewer, outsider, project, headers } = await reportTeam();
   const req = (user, method, path, body, expect = 200) =>
@@ -28,35 +28,36 @@ test('download the published Chinese report after the next draft changes', async
   await req(writer, 'PUT', section, {
     baseVersion: 1, heading: '监测结论',
     body: [
-      '本月完成三个断面的复测，样品数量与采样记录一致。[[cite:field_log]]',
+      '【演练用合成报告】本月完成三个断面的复测，首批共四十五份，样品数量与交接记录一致。[[cite:field_log]]',
       '## 采样与复核', '- 采样员按断面登记样品。\n- 校审人核对交接数量。',
       '| 断面 | 样品数 |\n| --- | --- |\n| 上游 | 12 |\n| 中游 | 18 |\n| 下游 | 15 |',
       '> 现场记录采用当地时间，汇总时统一核对日期。',
     ].join('\n\n'),
   });
-  const materialIds = [];
-  for (const title of ['采样记录', '交接记录']) {
+  const upload = async (title) => {
+    const content = await readFile(new URL('../../docs/ai-doc-platform/water-pilot/' + title + '.txt', import.meta.url), 'utf8');
     const form = new FormData();
-    form.set('file', new Blob([title + '与现场一致。']), title + '.txt');
-    materialIds.push((await req(writer, 'POST', space + '/materials', form)).id);
-  }
+    form.set('file', new Blob([content]), title + '.txt');
+    return (await req(writer, 'POST', space + '/materials', form)).id;
+  };
+  const materialIds = [await upload('采样记录'), await upload('交接记录')];
   data = await req(writer, 'POST', path + '/sections', {
     heading: '交叉复核', baseStructureVersion: data.report.structureVersion,
   });
-  const labels = [];
-  for (const [i, sec] of data.sections.entries()) {
-    const job = await req(writer, 'POST', path + '/ai/write', {
-      sectionId: sec.sectionId, mode: 'draft', materialIds,
-    }, 202);
-    const suggestion = '/api/doc-report-suggestions/' + job.suggestion.id;
-    const result = await waitFor('两份材料已就绪', async () => {
-      const row = await req(writer, 'GET', suggestion);
+  async function propose(sectionId, ids) {
+    const job = await req(writer, 'POST', path + '/ai/write', { sectionId, mode: 'draft', materialIds: ids }, 202);
+    return waitFor('合成建议待人工核对', async () => {
+      const row = await req(writer, 'GET', '/api/doc-report-suggestions/' + job.suggestion.id);
       return row.status === 'pending' && row;
     }, { timeoutMs: 8000, intervalMs: 100 });
+  }
+  const labels = [];
+  for (const [i, sec] of data.sections.entries()) {
+    const result = await propose(sec.sectionId, materialIds);
     const sources = materialIds.map((id) => result.sources.find((source) => source.ref === id));
     const [a, b] = sources.map((source) => '[[cite:' + source.marker + ']]');
     if (!i) labels.push(...sources.map((source) => source.title + ' · ' + source.marker));
-    await req(writer, 'POST', suggestion + '/decide', {
+    await req(writer, 'POST', '/api/doc-report-suggestions/' + result.id + '/decide', {
       decision: 'accept', baseVersion: sec.version, placement: 'append',
       finalText: i ? '**交叉确认' + b + '**，另见' + a : '采样计数' + a + '，交接计数' + b,
     });
@@ -66,8 +67,33 @@ test('download the published Chinese report after the next draft changes', async
   await act(reviewer, 'complete_review');
   await act(writer, 'release', { expectedRevisionId: data.latestRevision.id });
   const frozen = await req(reviewer, 'GET', path + '/revisions/v1');
+  expect(frozen.sections[0].body).toContain('首批共四十五份');
+  expect(frozen.sections[0].body).not.toContain('累计四十七份');
   await act(writer, 'start_draft');
-  await req(writer, 'PUT', section, { baseVersion: data.sections[0].version, body: '下一版尚未发布的文字' });
+  const supplement = await upload('补测交接单');
+  await act(writer, 'submit');
+  await act(reviewer, 'claim');
+  await act(reviewer, 'return', { summary: '请将中游两份补测样品单列并给出累计数。' });
+  await act(writer, 'revise');
+  const target = data.sections[0];
+  const ready = await propose(target.sectionId, [supplement]);
+  const source = ready.sources.find((s) => s.ref === supplement);
+  expect(source.title).toBe('补测交接单.txt');
+  expect(await req(reviewer, 'GET', '/api/doc-report-materials/' + supplement + '/content?format=text')).toContain('累计四十七份');
+  const update = '中游补测两份，已签收；中游累计二十份，三个断面累计四十七份。';
+  await req(writer, 'POST', '/api/doc-report-suggestions/' + ready.id + '/decide', {
+    decision: 'accept', baseVersion: target.version, placement: 'append', finalText: update + '[[cite:' + source.marker + ']]',
+  });
+  expect(await req(reviewer, 'GET', path + '/revisions/v1')).toEqual(frozen);
+  await act(writer, 'submit');
+  await act(reviewer, 'claim');
+  await act(reviewer, 'complete_review', { summary: '首批与补测已分列，出处已复核。' });
+  await act(writer, 'release', { bump: 'minor', expectedRevisionId: data.latestRevision.id });
+  const minor = await req(reviewer, 'GET', path + '/revisions/v1.1');
+  expect(minor.label).toBe('v1.1');
+  expect(minor.sections[0].body).toContain('首批共四十五份');
+  expect(minor.sections[0].body).toContain(update);
+  expect(minor.sources[target.sectionId].some((s) => s.ref === supplement)).toBe(true);
   expect(await req(reviewer, 'GET', path + '/revisions/v1')).toEqual(frozen);
   const exportAt = (ref) => path + '/revisions/' + ref + '/export?format=docx';
   await req(outsider, 'GET', exportAt('v1'), undefined, 404);
@@ -100,7 +126,7 @@ test('download the published Chinese report after the next draft changes', async
     await (await pending).saveAs(saved);
     const text = await readFile(saved, 'utf8');
     expect(text).toContain(unresolved);
-    expect(text).not.toContain('下一版尚未发布的文字');
+    expect(text).not.toContain('累计四十七份');
     if (format === 'md') {
       expect(Array.from(text.matchAll(/\[\^(\d+)\](?!:)/g), (m) => m[1])).toEqual(['1', '2', '2', '1']);
       expect(text.split('\n').filter((line) => /^\[\^\d+\]: /.test(line)))
@@ -151,9 +177,18 @@ test('download the published Chinese report after the next draft changes', async
   expect(body.text.indexOf(labels[0])).toBeLessThan(body.text.indexOf(labels[1]));
   expect(body.tables).toBe(1);
   expect(body.lists).toBeGreaterThan(0);
-  expect(body.text).not.toContain('下一版尚未发布的文字');
+  expect(body.text).not.toContain('累计四十七份');
   expect(await file.failure()).toBeNull();
   const afterDownload = await exportsForRelease();
   expect(afterDownload).toHaveLength(earlierExports.length + 1);
   expect(afterDownload.at(-1).actorId).toBe(reviewer.id);
+  await page.goto(cfg.base + '/app/doc-reports.html#/r/' + data.report.id + '/v/v1.1');
+  await expect(page.locator('article').first()).toContainText(update);
+  await expect(page.getByRole('listitem').filter({ hasText: '补测交接单.txt' })).toBeVisible();
+  const minorDownload = page.waitForEvent('download');
+  await page.getByRole('link', { name: '下载打印版 HTML' }).click();
+  const minorFile = info.outputPath('v1.1.html');
+  await (await minorDownload).saveAs(minorFile);
+  const html = await readFile(minorFile, 'utf8');
+  for (const expected of ['v1.1', '首批共四十五份', update, '补测交接单.txt']) expect(html).toContain(expected);
 });
