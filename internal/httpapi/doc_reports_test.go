@@ -1,0 +1,130 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"agentflow/internal/auth"
+	"agentflow/internal/domain"
+	"agentflow/internal/repo"
+
+	"github.com/gin-gonic/gin"
+)
+
+func TestDocReportACLMatrix(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	t.Setenv("AGENTFLOW_SESSION_SECRET", "report-synthetic-session")
+	t.Setenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ", "false")
+	st, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	users := map[string]domain.User{}
+	cookies := map[string]string{}
+	for _, name := range []string{"owner", "writer", "reviewer", "viewer", "outsider", "platform"} {
+		u, err := st.CreateLocalAccount("report-"+name, "Synthetic-Report-Test-2026", name == "platform")
+		if err != nil {
+			t.Fatal(err)
+		}
+		users[name] = u
+		cookies[name], err = auth.NewClientFromEnv().SignUser(&auth.User{ID: u.ID, LoginName: u.LoginName, AuthTime: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := domain.Project{ID: "report-synthetic", Name: "Synthetic", OwnerID: users["owner"].ID}
+	for _, n := range []string{"writer", "reviewer", "viewer"} {
+		p.Members = append(p.Members, domain.ProjectMember{UserID: users[n].ID, Role: "viewer"})
+	}
+	if err := st.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	g := gin.New()
+	d := &deps{repo: st}
+	g.Use((&tokenHandlers{deps: d}).userAccessAuth())
+	registerDocReportRoutes(g, &docReportsHandlers{deps: d})
+	req := func(actor, method, path string, body any, want int) map[string]any {
+		t.Helper()
+		buf, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, path, bytes.NewReader(buf))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "http://"+r.Host)
+		if actor == "token" {
+			r.Header.Set("Authorization", "Bearer afp_synthetic_docreport")
+		} else {
+			r.AddCookie(&http.Cookie{Name: authCookieName, Value: cookies[actor]})
+		}
+		rec := httptest.NewRecorder()
+		g.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatalf("%s %s %s: %d want %d: %s", actor, method, path, rec.Code, want, rec.Body.String())
+		}
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	space := "/api/doc-report-spaces/" + p.ID
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "false")
+	req("owner", "GET", space, nil, 503)
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
+	req("outsider", "GET", space, nil, 404)
+	req("platform", "GET", space, nil, 404)
+	enable := map[string]any{"enabled": true, "rowVersion": 0}
+	req("viewer", "PUT", space, enable, 403)
+	if err := st.PutProject(domain.Project{ID: "orphan-doc", Name: "Orphan", Members: []domain.ProjectMember{{UserID: users["viewer"].ID, Role: "member"}}}); err != nil {
+		t.Fatal(err)
+	}
+	req("viewer", "PUT", "/api/doc-report-spaces/orphan-doc", enable, 409)
+	if err := st.PutAPIToken(domain.APIToken{ID: "doc-token", UserID: users["owner"].ID, TokenHash: tokenHashForDocTest()}); err != nil {
+		t.Fatal(err)
+	}
+	req("token", "PUT", space, enable, 403)
+	req("owner", "PUT", space, enable, 200)
+	for _, n := range []string{"writer", "reviewer"} {
+		route := space + "/roles/" + strconv.FormatInt(users[n].ID, 10)
+		req("token", "PUT", route, map[string]any{"roles": []string{n}}, 403)
+		req("owner", "PUT", route, map[string]any{"roles": []string{n}}, 200)
+	}
+	d0 := req("owner", "POST", space+"/reports", map[string]any{"title": "Synthetic", "writers": []int64{users["writer"].ID}, "reviewers": []int64{users["reviewer"].ID}}, 201)
+	id := d0["report"].(map[string]any)["id"].(string)
+	path := "/api/doc-reports/" + id
+	section := path + "/sections/" + d0["sections"].([]any)[0].(map[string]any)["sectionId"].(string)
+	req("viewer", "GET", path, nil, 200)
+	req("outsider", "GET", path, nil, 404)
+	req("outsider", "POST", "/api/doc-reports/preview", map[string]string{"projectId": p.ID, "markdown": "Sample"}, 404)
+	edit := map[string]any{"baseVersion": 1, "body": "Synthetic draft"}
+	req("viewer", "PUT", section, edit, 403)
+	req("writer", "PUT", section, edit, 200)
+	submit := map[string]any{"idempotencyKey": "submit-test", "expectedStateVersion": 1}
+	got := req("writer", "POST", path+"/actions/submit", submit, 200)
+	if got["latestRevision"].(map[string]any)["label"] != "rev-1" {
+		t.Fatal(got)
+	}
+	req("writer", "POST", path+"/actions/submit", submit, 200)
+	req("writer", "PUT", section, edit, 409)
+	req("reviewer", "GET", path, nil, 200)
+	t.Setenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ", "true")
+	req("platform", "GET", path, nil, 200)
+	req("platform", "POST", path+"/actions/submit", submit, 403)
+	var count int64
+	if err := st.DB.Table("doc_report_events").Where("action = ? AND report_id = ?", "admin_read", id).Count(&count).Error; err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	current, _ := st.Project(p.ID)
+	current.Members = current.Members[1:]
+	if err := st.PutProject(current); err != nil {
+		t.Fatal(err)
+	}
+	req("writer", "GET", path, nil, 404)
+}
+func tokenHashForDocTest() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("afp_synthetic_docreport")))
+}

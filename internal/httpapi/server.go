@@ -100,6 +100,7 @@ type Server struct {
 	botInteractions *botInteractionHandlers
 	botIdentities   *botIdentityHandlers
 	know            *knowledgeHandlers // knowledge.go / knowledge_proxy.go
+	docReports      *docReportsHandlers
 	evolution       *evolutionHandlers // evolution.go / evolution_jobs.go
 }
 
@@ -192,6 +193,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		syncAPI:         &syncHandlers{deps: d},
 		know:            &knowledgeHandlers{deps: d, svc: knowledgeSvc, exec: knowledgeExec, legacy: knowledge.NewLegacyService(s, randomID), activity: &knowledgeActivityLog{}},
 		evolution:       newEvolutionHandlers(d),
+		docReports:      &docReportsHandlers{deps: d},
 	}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
 	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
@@ -568,6 +570,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 
 	// --- asset evolution（进化中心）---
 	registerEvolutionRoutes(g, api.evolution)
+	registerDocReportRoutes(g, api.docReports)
 
 	// --- knowledge connectors (per-user read-only sources) ---
 	g.GET("/api/knowledge/connector-types", api.know.connectorTypes)

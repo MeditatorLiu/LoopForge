@@ -59,6 +59,9 @@ func autoMigrateIncremental(db *gorm.DB) error {
 }
 
 func needsUTF8MB4Table(model any) bool {
+	if isDocReportModel(model) {
+		return true
+	}
 	switch model.(type) {
 	case domain.BotInteraction, botPendingDraftRow, botClarifySessionRow, issueImageRow, knowledgeConnectorRow, knowledgeConnectorUsageRow, knowledgeDocumentUsageRow, knowledgeUsageEventRow:
 		return true

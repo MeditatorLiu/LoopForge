@@ -1,0 +1,471 @@
+package repo
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"agentflow/internal/docreport"
+	"agentflow/internal/domain"
+
+	"gorm.io/gorm"
+)
+
+type DocReportsRepo struct {
+	*deps
+	projects *ProjectsRepo
+}
+type DocReportActor struct {
+	ID                          int64
+	Interactive, EmergencyAdmin bool
+}
+type DocReportRequest struct {
+	ProjectID            string                    `json:"projectId"`
+	ReportID             string                    `json:"reportId"`
+	Title                *string                   `json:"title"`
+	Template             string                    `json:"template"`
+	SeedReleaseID        string                    `json:"seedReleaseId"`
+	Writers              []int64                   `json:"writers"`
+	Reviewers            []int64                   `json:"reviewers"`
+	Roles                []string                  `json:"roles"`
+	Enabled              *bool                     `json:"enabled"`
+	Settings             *domain.DocReportSettings `json:"settings"`
+	RowVersion           int                       `json:"rowVersion"`
+	ExpectedStateVersion int                       `json:"expectedStateVersion"`
+	IdempotencyKey       string                    `json:"idempotencyKey"`
+	Note                 string                    `json:"note"`
+	BaseVersion          int                       `json:"baseVersion"`
+	BaseStructureVersion int                       `json:"baseStructureVersion"`
+	Heading              *string                   `json:"heading"`
+	Body                 *string                   `json:"body"`
+	AfterSectionID       string                    `json:"afterSectionId"`
+	Order                []string                  `json:"order"`
+	Markdown             string                    `json:"markdown"`
+	UserID               int64                     `json:"-"`
+	SectionID            string                    `json:"-"`
+	Query, State         string                    `json:"-"`
+}
+type DocReportError struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Current any    `json:"current,omitempty"`
+}
+
+func (e *DocReportError) Error() string     { return e.Code }
+func drError(status int, code string) error { return &DocReportError{Status: status, Code: code} }
+func drConflict(code string, current any) error {
+	return &DocReportError{Status: 409, Code: code, Current: current}
+}
+func drID(prefix string) string {
+	var buf [16]byte
+	_, err := rand.Read(buf[:])
+	if err != nil {
+		panic(err)
+	}
+	return prefix + "_" + hex.EncodeToString(buf[:])
+}
+
+type reportWorkspace struct {
+	tx           *gorm.DB
+	actor        DocReportActor
+	project      domain.Project
+	space        docReportSpace
+	caps         domain.DocReportCaps
+	report       DocReport
+	roles        []docReportRole
+	participants []docReportParticipant
+}
+
+func (w *reportWorkspace) actions() []string {
+	return docreport.Actions(w.caps, w.space.Enabled, w.project.ArchivedAt != nil, w.report.State)
+}
+func (w *reportWorkspace) granted(uid int64, role string) bool {
+	if !w.project.HasMember(uid) {
+		return false
+	}
+	for _, grant := range w.roles {
+		if grant.UserID == uid && grant.Role == role {
+			return true
+		}
+	}
+	return false
+}
+func (w *reportWorkspace) assigned(uid int64, role string) bool {
+	if !w.granted(uid, role) {
+		return false
+	}
+	for _, p := range w.participants {
+		if p.UserID == uid && p.Role == role {
+			return true
+		}
+	}
+	return false
+}
+func (w *reportWorkspace) event(action, subject, from, to string) error {
+	return w.tx.Create(&docReportEvent{ProjectID: w.project.ID, ReportID: w.report.ID, ActorID: w.actor.ID, Action: action, SubjectID: subject, FromState: from, ToState: to}).Error
+}
+func (w *reportWorkspace) loadProjectRoles() error {
+	if err := w.tx.Where("project_id = ?", w.project.ID).Order("user_id, role").Find(&w.roles).Error; err != nil {
+		return err
+	}
+	for i := range w.roles {
+		w.roles[i].Stale = !w.project.HasMember(w.roles[i].UserID)
+	}
+	w.caps.Writer = w.granted(w.actor.ID, "writer")
+	w.caps.Reviewer = w.granted(w.actor.ID, "reviewer")
+	return nil
+}
+func (w *reportWorkspace) loadParticipants() error {
+	if err := w.tx.Where("report_id = ?", w.report.ID).Order("user_id, role").Find(&w.participants).Error; err != nil {
+		return err
+	}
+	w.caps.AssignedWriter = w.assigned(w.actor.ID, "writer")
+	w.caps.AssignedReviewer = w.assigned(w.actor.ID, "reviewer")
+	return nil
+}
+
+// DocReportOperation resolves permissions in the same transaction as the
+// operation. Project mutations follow the roster writer's project lock first,
+// then the report lock, so grants, assignments and submissions see one roster.
+func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReportActor, op string, q DocReportRequest) (any, error) {
+	projectID := q.ProjectID
+	if q.ReportID != "" {
+		// Resolve the immutable project ID before taking locks. Use a locking
+		// read only after the project lock to avoid reversing lock order.
+		var id string
+		if err := r.DB.WithContext(ctx).Model(&DocReport{}).Select("project_id").Where("id = ?", q.ReportID).Take(&id).Error; err != nil {
+			return nil, err
+		}
+		if projectID != "" && id != projectID {
+			return nil, gorm.ErrRecordNotFound
+		}
+		projectID = id
+	}
+	var result any
+	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview"
+	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		w := reportWorkspace{tx: tx, actor: actor}
+		if !read {
+			if err := r.projects.lockProjectInTx(tx, projectID); err != nil {
+				return err
+			}
+		}
+		var err error
+		w.project, err = r.projects.projectWithMembersInTx(tx, projectID)
+		if err != nil {
+			return err
+		}
+		member := w.project.HasMember(actor.ID)
+		if !member {
+			if !actor.EmergencyAdmin {
+				return gorm.ErrRecordNotFound
+			}
+			if !read || op == "preview" {
+				return drError(403, "forbidden")
+			}
+		}
+		w.caps = domain.DocReportCaps{Member: member, Admin: member && actor.ID == w.project.OwnerID, Interactive: actor.Interactive, BreakGlass: !member}
+		err = tx.Where("project_id = ?", projectID).Take(&w.space).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if !w.space.Enabled && op != "space" && op != "configure" {
+			return gorm.ErrRecordNotFound
+		}
+		if !read && w.project.ArchivedAt != nil {
+			return drError(409, "project_archived")
+		}
+		if op == "configure" && w.project.OwnerID == 0 {
+			return drError(409, "project_owner_required")
+		}
+		if err = w.loadProjectRoles(); err != nil {
+			return err
+		}
+		if q.ReportID != "" {
+			db := tx
+			if !read {
+				db = r.locking(tx)
+			}
+			if err = db.Where("id = ? AND project_id = ?", q.ReportID, projectID).Take(&w.report).Error; err != nil {
+				return err
+			}
+			if err = w.loadParticipants(); err != nil {
+				return err
+			}
+		}
+		if !read {
+			action := op
+			switch op {
+			case "section", "add", "remove", "order":
+				action = "edit"
+			case "patch":
+				action = "rename"
+			}
+			if op == "submit" && w.caps.AssignedWriter && actor.Interactive {
+				if replay, found, e := w.replaySubmit(q); e != nil || found {
+					result = replay
+					return e
+				}
+			}
+			if !slices.Contains(w.actions(), action) {
+				if action == "edit" && w.caps.AssignedWriter && w.report.State != "drafting" {
+					return drError(409, "draft_frozen")
+				}
+				if action == "submit" && w.caps.AssignedWriter && actor.Interactive {
+					if q.ExpectedStateVersion != w.report.StateVersion {
+						return drConflict("state_conflict", w.report)
+					}
+					return drError(409, "invalid_transition")
+				}
+				return drError(403, "forbidden")
+			}
+		}
+		if w.caps.BreakGlass {
+			if err = w.event("admin_read", op, "", ""); err != nil {
+				return err
+			}
+		}
+		from := w.report.State
+		result, err = w.execute(op, q)
+		if err != nil {
+			return err
+		}
+		if !read {
+			subject := q.SectionID
+			if op == "roles" {
+				subject = strconv.FormatInt(q.UserID, 10)
+			}
+			return w.event(op, subject, from, w.report.State)
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
+	switch op {
+	case "space":
+		return w.spaceView()
+	case "configure":
+		if q.RowVersion != w.space.RowVersion {
+			return nil, drConflict("space_conflict", w.space.RowVersion)
+		}
+		if q.Enabled == nil {
+			return nil, drError(400, "enabled_required")
+		}
+		if w.space.RowVersion == 0 {
+			w.space.ProjectID = w.project.ID
+			w.space.CreatedBy = w.actor.ID
+		}
+		w.space.Enabled = *q.Enabled
+		w.space.UpdatedBy = w.actor.ID
+		w.space.RowVersion++
+		if q.Settings != nil {
+			w.space.Settings = *q.Settings
+		}
+		if err := w.tx.Save(&w.space).Error; err != nil {
+			return nil, err
+		}
+		return w.spaceView()
+	case "roles":
+		if q.UserID <= 0 || q.Roles == nil || (!w.project.HasMember(q.UserID) && len(q.Roles) > 0) {
+			return nil, drError(400, "invalid_member_roles")
+		}
+		for _, role := range q.Roles {
+			if role != "writer" && role != "reviewer" {
+				return nil, drError(400, "invalid_role")
+			}
+		}
+		if err := w.tx.Where("project_id = ? AND user_id = ?", w.project.ID, q.UserID).Delete(&docReportRole{}).Error; err != nil {
+			return nil, err
+		}
+		for _, role := range slices.Compact(slices.Sorted(slices.Values(q.Roles))) {
+			if err := w.tx.Create(&docReportRole{ProjectID: w.project.ID, UserID: q.UserID, Role: role, GrantedBy: w.actor.ID, GrantedAt: time.Now().UTC()}).Error; err != nil {
+				return nil, err
+			}
+		}
+		if err := w.loadProjectRoles(); err != nil {
+			return nil, err
+		}
+		return w.spaceView()
+	case "list", "queue":
+		return w.list(op == "queue", q)
+	case "create":
+		return w.create(q)
+	case "patch":
+		return w.patch(q)
+	case "section", "add", "remove", "order":
+		return w.editSections(op, q)
+	case "submit":
+		return w.submit(q)
+	case "get":
+		return w.detail()
+	case "preview":
+		return docreport.Preview(q.Markdown), nil
+	}
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (w *reportWorkspace) spaceView() (any, error) {
+	type member struct {
+		UserID int64  `json:"userId" gorm:"column:id"`
+		Name   string `json:"name"`
+	}
+	ids := []int64{w.project.OwnerID}
+	for _, m := range w.project.Members {
+		ids = append(ids, m.UserID)
+	}
+	members := []member{}
+	if err := w.tx.Model(&userRow{}).Select("id, COALESCE(NULLIF(chinese_name,''),login_name) AS name").Where("id IN ?", ids).Order("id").Scan(&members).Error; err != nil {
+		return nil, err
+	}
+	return map[string]any{"projectId": w.project.ID, "name": w.project.Name, "enabled": w.space.Enabled, "settings": w.space.Settings, "rowVersion": w.space.RowVersion, "caps": w.caps, "allowedActions": w.actions(), "members": members, "roles": w.roles}, nil
+}
+
+func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
+	rows := []DocReport{}
+	db := w.tx.Where("project_id = ?", w.project.ID)
+	if q.State != "" {
+		db = db.Where("state = ?", q.State)
+	}
+	if q.Query != "" {
+		db = db.Where("title LIKE ?", "%"+q.Query+"%")
+	}
+	if queue {
+		writer := w.tx.Model(&docReportParticipant{}).Select("report_id").Where("user_id = ? AND role = ?", w.actor.ID, "writer")
+		reviewer := w.tx.Model(&docReportParticipant{}).Select("report_id").Where("user_id = ? AND role = ?", w.actor.ID, "reviewer")
+		reviews := w.tx.Model(&docReportReview{}).Select("report_id").Where("state = 'open'")
+		if !w.space.Settings.AllowSelfReview {
+			reviews = reviews.Where("submitted_by <> ?", w.actor.ID)
+		}
+		db = db.Where("((? AND state = 'drafting' AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews)
+	}
+	err := db.Order("updated_at DESC, id").Find(&rows).Error
+	return rows, err
+}
+func (w *reportWorkspace) sections() ([]DocReportSection, error) {
+	rows := []DocReportSection{}
+	err := w.tx.Where("report_id = ?", w.report.ID).Order("position, section_id").Find(&rows).Error
+	return rows, err
+}
+func (w *reportWorkspace) detail() (any, error) {
+	sections, err := w.sections()
+	if err != nil {
+		return nil, err
+	}
+	data := map[string]any{"report": w.report, "caps": w.caps, "allowedActions": w.actions(), "sections": sections, "participants": w.participants}
+	if w.report.LatestRevisionID != "" {
+		var rev docReportRevision
+		var round docReportReview
+		var blob docReportBlob
+		if err = w.tx.Where("id = ? AND report_id = ?", w.report.LatestRevisionID, w.report.ID).Take(&rev).Error; err != nil {
+			return nil, err
+		}
+		if err = w.tx.Where("hash = ?", rev.ContentHash).Take(&blob).Error; err != nil {
+			return nil, err
+		}
+		if digest(blob.Content) != rev.ContentHash {
+			return nil, drError(500, "integrity_error")
+		}
+		if err = w.tx.Where("id = ? AND report_id = ?", rev.ReviewID, w.report.ID).Take(&round).Error; err != nil {
+			return nil, err
+		}
+		data["latestRevision"] = rev
+		data["openRound"] = round
+	}
+	return data, nil
+}
+func validTitle(s *string) bool {
+	return s != nil && strings.TrimSpace(*s) != "" && utf8.RuneCountInString(*s) <= 300
+}
+func (w *reportWorkspace) replaceAssignments(role string, ids []int64) error {
+	if len(ids) == 0 {
+		return drError(400, "participants_required")
+	}
+	if err := w.tx.Where("report_id = ? AND role = ?", w.report.ID, role).Delete(&docReportParticipant{}).Error; err != nil {
+		return err
+	}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		if !w.granted(id, role) {
+			return drError(400, "invalid_participant")
+		}
+		if err := w.tx.Create(&docReportParticipant{ReportID: w.report.ID, UserID: id, Role: role, AddedBy: w.actor.ID, AddedAt: time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (w *reportWorkspace) create(q DocReportRequest) (any, error) {
+	if !validTitle(q.Title) || (q.Template != "" && q.Template != "standard" && q.Template != "blank") || q.SeedReleaseID != "" {
+		return nil, drError(400, "invalid_report")
+	}
+	w.report = DocReport{ID: drID("doc"), ProjectID: w.project.ID, Title: strings.TrimSpace(*q.Title), State: "drafting", StateVersion: 1, StructureVersion: 1, CreatedBy: w.actor.ID}
+	if err := w.tx.Create(&w.report).Error; err != nil {
+		return nil, err
+	}
+	if q.Writers == nil && w.caps.Writer {
+		q.Writers = []int64{w.actor.ID}
+	}
+	if err := w.replaceAssignments("writer", q.Writers); err != nil {
+		return nil, err
+	}
+	if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
+		return nil, err
+	}
+	headings := []string{"正文"}
+	if q.Template != "blank" {
+		headings = []string{"摘要", "分析", "结论与建议"}
+	}
+	for i, h := range headings {
+		if err := w.tx.Create(&DocReportSection{ReportID: w.report.ID, SectionID: drID("sec"), Position: i, Heading: h, Version: 1, LastEditSource: "human", UpdatedBy: w.actor.ID}).Error; err != nil {
+			return nil, err
+		}
+	}
+	if err := w.loadParticipants(); err != nil {
+		return nil, err
+	}
+	return w.detail()
+}
+func (w *reportWorkspace) patch(q DocReportRequest) (any, error) {
+	if q.Writers == nil && q.Reviewers == nil && q.Title == nil {
+		return nil, drError(400, "empty_patch")
+	}
+	if q.ExpectedStateVersion != w.report.StateVersion {
+		return nil, drConflict("state_conflict", w.report)
+	}
+	if q.Writers != nil || q.Reviewers != nil {
+		if !slices.Contains(w.actions(), "assign") {
+			return nil, drError(403, "forbidden")
+		}
+		if q.Writers != nil {
+			if err := w.replaceAssignments("writer", q.Writers); err != nil {
+				return nil, err
+			}
+		}
+		if q.Reviewers != nil {
+			if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if q.Title != nil {
+		if !validTitle(q.Title) {
+			return nil, drError(400, "invalid_title")
+		}
+		w.report.Title = strings.TrimSpace(*q.Title)
+	}
+	w.report.StateVersion++
+	if err := w.tx.Save(&w.report).Error; err != nil {
+		return nil, err
+	}
+	if err := w.loadParticipants(); err != nil {
+		return nil, err
+	}
+	return w.detail()
+}

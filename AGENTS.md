@@ -26,6 +26,7 @@ Preserve the platform architecture; keep deployment-specific adapters isolated. 
 | `AnalyticsRepo` | 只读运营分析视图 |
 | `PreviewsRepo` | run previews |
 | `EngineInstancesRepo` | engine instances |
+| `DocReportsRepo` | 项目报告空间、成员分工、草稿、送审快照与审计 |
 | `EvolutionRepo` | 资产进化：evo policies/findings/proposals/replays/signals/samples、asset versions、run asset pins |
 
 规则：
@@ -66,7 +67,7 @@ Preserve the platform architecture; keep deployment-specific adapters isolated. 
    `previewsHandlers`、`streamHandlers`、`runnersHandlers`、
    `scheduleHandlers`、`tokenHandlers`、`syncHandlers`、
    `assistantHandlers`、`mcpHandlers`、
-   `marketHandlers`、`evolutionHandlers`…），在 `server.go` 的 `Server` 中以指针装配。
+   `marketHandlers`、`docReportsHandlers`、`evolutionHandlers`…），在 `server.go` 的 `Server` 中以指针装配。
 2. **新领域必须新建自己的 handler struct**，不要把方法挂到现有领域 handler
    或 `Server` 上。
 3. 同一领域的多个文件允许（`run_eval.go`/`run_workspace.go` 属

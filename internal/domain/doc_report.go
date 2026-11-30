@@ -1,0 +1,23 @@
+package domain
+
+// DocReportSettings controls who may review a submission inside one project.
+type DocReportSettings struct {
+	AllowSelfReview bool `json:"allowSelfReview"`
+}
+
+type DocReportCaps struct {
+	Member           bool `json:"member"`
+	Admin            bool `json:"admin"`
+	Writer           bool `json:"writerRole"`
+	Reviewer         bool `json:"reviewerRole"`
+	AssignedWriter   bool `json:"assignedWriter"`
+	AssignedReviewer bool `json:"assignedReviewer"`
+	Interactive      bool `json:"interactive"`
+	BreakGlass       bool `json:"breakGlassRead"`
+}
+
+type DocReportSectionContent struct {
+	ID      string `json:"id"`
+	Heading string `json:"heading"`
+	Body    string `json:"body"`
+}

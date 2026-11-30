@@ -1,0 +1,593 @@
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const main = $('workspace');
+  const code = encodeURIComponent;
+  const spacePath = (id) => '/api/doc-report-spaces/' + code(id);
+  const reportPath = (id) => '/api/doc-reports/' + code(id);
+  const stateName = { drafting: '编写中', in_review: '校审中' };
+  const messages = {
+    auth_required_off: '报告空间需要管理员开启登录鉴权。',
+    authentication_required: '请返回工作台登录。',
+    not_found: '找不到报告，或你尚未加入此项目。',
+    forbidden: '当前账号没有此操作权限。',
+    participants_required: '请至少指定一名编写人和一名校审人。',
+    invalid_participant: '请从已授权的项目成员中选择。',
+    empty_submission: '请先填写至少一个章节。',
+    empty_heading: '请填写每个章节的标题。',
+    eligible_reviewer_required: '请分配另一位校审人，或由管理员开启允许自审。',
+    structure_conflict: '章节顺序已变化，请刷新后重试。',
+    state_conflict: '报告状态已变化，请刷新后重试。',
+    space_conflict: '空间设置已变化，请刷新后重试。',
+    draft_frozen: '草稿已送审。请保留本地修改。',
+  };
+  let flush = async () => {},
+    hasChanges = () => false,
+    activeHash = '',
+    navigation = 0;
+  function el(tag, text, cls) {
+    const n = document.createElement(tag);
+    if (text !== undefined) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  }
+  function group(cls, ...children) {
+    const n = el('div', undefined, cls);
+    n.append(...children);
+    return n;
+  }
+  function notice(text = '') {
+    $('notice').textContent = text;
+    $('notice').hidden = !text;
+  }
+  function showError(e) {
+    notice(messages[e.code] || e.message);
+  }
+  function button(text, fn, cls) {
+    const n = el('button', text, cls);
+    n.type = 'button';
+    n.onclick = async () => {
+      n.disabled = true;
+      notice();
+      try {
+        await fn();
+      } catch (e) {
+        showError(e);
+      } finally {
+        n.disabled = false;
+      }
+    };
+    return n;
+  }
+  function link(text, hash) {
+    const a = el('a', text);
+    a.href = hash;
+    return a;
+  }
+  function field(type, title, value = '') {
+    const n = el('input');
+    n.type = type;
+    n.setAttribute('aria-label', title);
+    if (type === 'checkbox') n.checked = Boolean(value);
+    else n.value = value;
+    return n;
+  }
+  function label(text, control) {
+    const n = el('label');
+    n.append(control, text);
+    return n;
+  }
+  function badge(state) {
+    const n = el('span', stateName[state] || state, 'hui-badge');
+    n.dataset.tone = state === 'in_review' ? 'info' : 'neutral';
+    return n;
+  }
+  async function api(path, method = 'GET', body) {
+    const response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok) throw Object.assign(new Error(data.error || data.code || '请求失败'), data);
+    return data;
+  }
+  function rolePicker(space, role, selected = []) {
+    const box = el('fieldset'),
+      inputs = [];
+    const title = role === 'writer' ? '编写人' : '校审人';
+    box.append(el('legend', title));
+    for (const m of space.members) {
+      if (!space.roles.some((g) => g.userId === m.userId && g.role === role && !g.stale)) continue;
+      const input = field('checkbox', title + ' ' + m.name, selected.includes(m.userId));
+      inputs.push([m.userId, input]);
+      box.append(label(m.name, input));
+    }
+    if (!inputs.length) box.append(el('small', '请先在空间设置中授权。'));
+    return { box, values: () => inputs.filter(([, n]) => n.checked).map(([id]) => id) };
+  }
+  function rolePanel(space, reload) {
+    const panel = group('panel', el('h2', '空间与角色设置'));
+    const self = field('checkbox', '允许提交者自审', space.settings.allowSelfReview);
+    const save = (enabled) =>
+      api(spacePath(space.projectId), 'PUT', {
+        enabled,
+        rowVersion: space.rowVersion,
+        settings: { allowSelfReview: self.checked },
+      }).then(reload);
+    panel.append(
+      group(
+        'row',
+        label('允许提交者自审', self),
+        button(space.enabled ? '保存设置' : '开启报告空间', () => save(true), 'primary'),
+      ),
+    );
+    if (!space.enabled) return panel;
+    for (const m of space.members) {
+      const grants = space.roles.filter((g) => g.userId === m.userId);
+      const row = group('row', el('strong', m.name));
+      const inputs = ['writer', 'reviewer'].map((role, i) => {
+        const input = field(
+          'checkbox',
+          m.name + ' ' + ['编写', '校审'][i],
+          grants.some((g) => g.role === role),
+        );
+        row.append(label(['编写', '校审'][i], input));
+        return [role, input];
+      });
+      row.append(
+        button('保存分工', async () => {
+          await api(spacePath(space.projectId) + '/roles/' + m.userId, 'PUT', {
+            roles: inputs.filter(([, n]) => n.checked).map(([r]) => r),
+          });
+          await reload();
+        }),
+      );
+      panel.append(row);
+    }
+    const stale = new Set(space.roles.filter((grant) => grant.stale).map((grant) => grant.userId));
+    for (const id of stale) {
+      panel.append(
+        group(
+          'row',
+          el('small', '已离开项目的成员 #' + id),
+          button('清除失效分工', async () => {
+            await api(spacePath(space.projectId) + '/roles/' + id, 'PUT', { roles: [] });
+            await reload();
+          }),
+        ),
+      );
+    }
+    panel.append(button('停用报告空间', () => save(false)));
+    return panel;
+  }
+  function createPanel(space) {
+    const title = field('text', '报告标题');
+    title.placeholder = '报告标题';
+    title.maxLength = 300;
+    const template = el('select');
+    template.setAttribute('aria-label', '报告模板');
+    for (const [v, t] of [
+      ['standard', '标准模板'],
+      ['blank', '空白报告'],
+    ]) {
+      const o = el('option', t);
+      o.value = v;
+      template.append(o);
+    }
+    const writers = rolePicker(space, 'writer'),
+      reviewers = rolePicker(space, 'reviewer');
+    return group(
+      'panel',
+      el('h2', '创建报告'),
+      group('row', title, template),
+      writers.box,
+      reviewers.box,
+      button(
+        '创建草稿',
+        async () => {
+          if (!title.value.trim()) throw new Error('请输入报告标题。');
+          const d = await api(spacePath(space.projectId) + '/reports', 'POST', {
+            title: title.value,
+            template: template.value,
+            writers: writers.values(),
+            reviewers: reviewers.values(),
+          });
+          location.hash = '#/r/' + code(d.report.id);
+        },
+        'primary',
+      ),
+    );
+  }
+  async function hub(id, ticket, queue = false) {
+    const path = spacePath(id),
+      space = await api(path);
+    const rows = space.enabled ? await api(path + (queue ? '/queue' : '/reports')) : [];
+    if (ticket !== navigation) return;
+    $('crumb').textContent = space.name;
+    const view = group('hub', el('h1', space.name));
+    const reload = () => hub(id, ticket, queue);
+    if (space.enabled) {
+      const list = group(
+        'panel',
+        group(
+          'row',
+          button('报告列表', () => hub(id, ticket, false)),
+          button('待我处理', () => hub(id, ticket, true)),
+        ),
+      );
+      if (!rows.length) list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。'));
+      for (const r of rows) list.append(group('row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
+      view.append(list);
+    } else view.append(el('p', '报告空间尚未开启。'));
+    if (space.allowedActions.includes('configure')) view.append(rolePanel(space, reload));
+    if (space.allowedActions.includes('create')) view.append(createPanel(space));
+    main.replaceChildren(view);
+  }
+  async function projects(ticket) {
+    const [auth, all] = await Promise.all([api('/api/auth/current'), api('/api/projects')]);
+    if (ticket !== navigation) return;
+    if (!auth.authRequired) throw Object.assign(new Error(), { code: 'auth_required_off' });
+    const uid = auth.user.id;
+    const list = group('panel', el('h2', '我的项目'));
+    const mine = all.filter((p) => p.ownerId === uid || p.members?.some((m) => m.userId === uid));
+    if (!mine.length) list.append(el('p', '请先在工作台创建或加入一个项目。'));
+    for (const p of mine) list.append(group('row', link(p.name, '#/p/' + code(p.id))));
+    const create = el('details', undefined, 'panel');
+    create.append(el('summary', '新建项目'));
+    const name = field('text', '项目名称');
+    name.placeholder = '项目名称';
+    name.maxLength = 100;
+    const members = el('fieldset');
+    members.append(el('legend', '加入项目的成员'));
+    const selection = new Map();
+    let loaded = false;
+    create.ontoggle = async () => {
+      if (!create.open || loaded) return;
+      try {
+        const users = await api('/api/users');
+        for (const u of users.filter((u) => u.id !== uid)) {
+          const n = field('checkbox', '项目成员 ' + (u.chineseName || u.loginName));
+          members.append(label(u.chineseName || u.loginName, n));
+          selection.set(u.id, n);
+        }
+        loaded = true;
+      } catch (e) {
+        showError(e);
+      }
+    };
+    create.append(
+      name,
+      members,
+      button(
+        '创建项目',
+        async () => {
+          if (!name.value.trim()) throw new Error('请输入项目名称。');
+          const id = 'doc-' + crypto.randomUUID();
+          await api('/api/projects', 'POST', {
+            id,
+            name: name.value.trim(),
+            ownerId: uid,
+            members: [...selection]
+              .filter(([, n]) => n.checked)
+              .map(([userId]) => ({ userId, role: 'member' })),
+          });
+          location.hash = '#/p/' + code(id);
+        },
+        'primary',
+      ),
+    );
+    main.replaceChildren(group('hub', el('h1', '报告空间'), list, create));
+  }
+  async function workspace(id, ticket) {
+    const path = reportPath(id);
+    let data = await api(path),
+      space = await api(spacePath(data.report.projectId));
+    if (ticket !== navigation) return;
+    let selected = data.sections[0].sectionId;
+    const current = () => data.sections.find((s) => s.sectionId === selected) || data.sections[0];
+    function render() {
+      if (ticket !== navigation) return;
+      const section = current(),
+        editable = data.allowedActions.includes('edit');
+      selected = section.sectionId;
+      const heading = field('text', '章节标题', section.heading);
+      heading.className = 'heading-input';
+      heading.maxLength = 300;
+      const body = el('textarea');
+      body.value = section.body;
+      body.setAttribute('aria-label', '章节正文');
+      heading.readOnly = body.readOnly = !editable;
+      const status = el('small', editable ? '已保存' : '只读'),
+        conflict = group('panel'),
+        preview = group('preview');
+      conflict.hidden = preview.hidden = true;
+      let timer,
+        pending,
+        server,
+        composing = false;
+      const dirty = () => heading.value !== section.heading || body.value !== section.body;
+      hasChanges = dirty;
+      function resolve(theirs) {
+        const base = el('pre', section.heading + '\n' + section.body);
+        const remote = el('pre', theirs.heading + '\n' + theirs.body);
+        const adopt = (useRemote) => {
+          if (useRemote) {
+            heading.value = theirs.heading;
+            body.value = theirs.body;
+          }
+          Object.assign(section, theirs);
+          server = null;
+          conflict.hidden = true;
+          return save();
+        };
+        conflict.hidden = false;
+        conflict.replaceChildren(
+          el('strong', '章节已有其他修改'),
+          el('p', '原始版本'),
+          base,
+          el('p', '服务端最新'),
+          remote,
+          el('p', '我的修改保留在编辑框中，可继续合并。'),
+          group(
+            'row',
+            button('采用服务端版本', () => adopt(true)),
+            button('保存合并后的修改', () => adopt(false)),
+          ),
+        );
+      }
+      async function save() {
+        clearTimeout(timer);
+        if (pending) await pending;
+        if (server) throw new Error('请先解决章节冲突。');
+        if (composing) throw new Error('请先完成输入。');
+        if (!dirty()) return;
+        const change = { heading: heading.value, body: body.value, baseVersion: section.version };
+        status.textContent = '保存中…';
+        pending = api(path + '/sections/' + code(selected), 'PUT', change)
+          .then((updated) => {
+            Object.assign(section, updated);
+            status.textContent = dirty() ? '待保存' : '已保存';
+          })
+          .catch((e) => {
+            status.textContent = '未保存';
+            if (e.code === 'section_conflict') {
+              server = e.current;
+              resolve(server);
+              throw new Error('请核对服务端和本地版本。');
+            }
+            throw e;
+          })
+          .finally(() => {
+            pending = null;
+          });
+        await pending;
+        if (dirty()) await save();
+      }
+      flush = save;
+      function schedule() {
+        clearTimeout(timer);
+        status.textContent = '待保存';
+        if (!composing) timer = setTimeout(() => save().catch(showError), 1500);
+      }
+      for (const n of [heading, body]) {
+        n.oninput = schedule;
+        n.oncompositionstart = () => {
+          composing = true;
+          clearTimeout(timer);
+        };
+        n.oncompositionend = () => {
+          composing = false;
+          schedule();
+        };
+      }
+      const outline = group('panel outline', el('h2', '章节'));
+      for (const s of data.sections) {
+        const b = button(s.heading || '无标题章节', async () => {
+          await save();
+          selected = s.sectionId;
+          render();
+        });
+        b.setAttribute('aria-current', String(s.sectionId === selected));
+        outline.append(b);
+      }
+      async function updateWorkspace(method, suffix, payload) {
+        main.inert = true;
+        try {
+          await save();
+          data = await api(path + suffix, method, payload);
+          render();
+        } finally {
+          main.inert = false;
+        }
+      }
+      const structure = updateWorkspace;
+      if (editable)
+        outline.append(
+          button('添加章节', () =>
+            structure('POST', '/sections', {
+              afterSectionId: selected,
+              baseStructureVersion: data.report.structureVersion,
+            }),
+          ),
+        );
+      const controls = group(
+        'row',
+        button('预览', async () => {
+          const result = await api('/api/doc-reports/preview', 'POST', {
+            projectId: space.projectId,
+            reportId: id,
+            markdown: body.value,
+          });
+          preview.replaceChildren(el('h2', heading.value));
+          const content = el('article');
+          content.innerHTML = result.html;
+          preview.append(content, ...result.lint.map((v) => el('small', v)));
+          preview.hidden = false;
+        }),
+      );
+      if (editable) {
+        controls.append(button('保存草稿', save));
+        for (const [delta, t] of [
+          [-1, '上移'],
+          [1, '下移'],
+        ]) {
+          const order = data.sections.map((s) => s.sectionId),
+            i = order.indexOf(selected),
+            j = i + delta;
+          if (j < 0 || j >= order.length) continue;
+          [order[i], order[j]] = [order[j], order[i]];
+          controls.append(
+            button(t, () =>
+              structure('PUT', '/structure', { order, baseStructureVersion: data.report.structureVersion }),
+            ),
+          );
+        }
+        if (data.sections.length > 1)
+          controls.append(
+            button('删除本章', async () => {
+              await save();
+              const confirm = group(
+                'row',
+                el('span', '删除此章节及其正文？'),
+                button('确认删除', () =>
+                  structure(
+                    'DELETE',
+                    '/sections/' +
+                      code(selected) +
+                      '?baseVersion=' +
+                      section.version +
+                      '&baseStructureVersion=' +
+                      data.report.structureVersion,
+                  ),
+                ),
+                button('取消', () => confirm.remove()),
+              );
+              controls.append(confirm);
+            }),
+          );
+      }
+      const top = group('row', badge(data.report.state));
+      const names = new Map(space.members.map((m) => [m.userId, m.name]));
+      for (const [role, name] of [
+        ['writer', '编写'],
+        ['reviewer', '校审'],
+      ]) {
+        const team = data.participants
+          .filter((p) => p.role === role)
+          .map((p) => names.get(p.userId) || '已离开项目');
+        top.append(el('small', name + ' · ' + team.join('、')));
+      }
+      if (data.latestRevision)
+        top.append(
+          el('span', '送审版本 ' + data.latestRevision.label + ' · 第 ' + data.openRound.round + ' 轮'),
+        );
+      if (data.allowedActions.includes('submit')) {
+        const key = crypto.randomUUID();
+        top.append(
+          button(
+            '送审',
+            () =>
+              updateWorkspace('POST', '/actions/submit', {
+                expectedStateVersion: data.report.stateVersion,
+                idempotencyKey: key,
+              }),
+            'primary',
+          ),
+        );
+      }
+      $('crumb').replaceChildren(link(space.name, '#/p/' + code(space.projectId)));
+      const editor = group('panel', heading, group('row', status), body, controls, conflict, preview);
+      main.replaceChildren(el('h1', data.report.title), top, group('bench', outline, editor));
+      if (data.allowedActions.includes('rename')) {
+        const details = el('details'),
+          title = field('text', '报告标题', data.report.title);
+        title.maxLength = 300;
+        details.append(
+          el('summary', '修改报告标题'),
+          group(
+            'row',
+            title,
+            button('保存标题', () =>
+              updateWorkspace('PATCH', '', {
+                title: title.value,
+                expectedStateVersion: data.report.stateVersion,
+              }),
+            ),
+          ),
+        );
+        main.append(details);
+      }
+      if (data.allowedActions.includes('assign')) {
+        const details = el('details'),
+          summary = el('summary', '报告成员分工');
+        details.append(summary);
+        const picker = (r) =>
+          rolePicker(
+            space,
+            r,
+            data.participants.filter((p) => p.role === r).map((p) => p.userId),
+          );
+        const writers = picker('writer'),
+          reviewers = picker('reviewer');
+        details.append(
+          writers.box,
+          reviewers.box,
+          button('保存报告成员', async () => {
+            await updateWorkspace('PATCH', '', {
+              expectedStateVersion: data.report.stateVersion,
+              writers: writers.values(),
+              reviewers: reviewers.values(),
+            });
+          }),
+        );
+        main.append(details);
+      }
+    }
+    render();
+  }
+  async function navigate() {
+    const dest = location.hash || '#/';
+    if (dest === activeHash) return;
+    try {
+      await flush();
+    } catch (e) {
+      history.replaceState(null, '', activeHash || '#/');
+      showError(e);
+      return;
+    }
+    const ticket = ++navigation;
+    activeHash = dest;
+    flush = async () => {};
+    hasChanges = () => false;
+    notice();
+    main.replaceChildren();
+    $('crumb').textContent = '';
+    main.setAttribute('aria-busy', 'true');
+    try {
+      const [, kind, id] = dest.split('/');
+      if (kind === 'p' && id) await hub(decodeURIComponent(id), ticket);
+      else if (kind === 'r' && id) await workspace(decodeURIComponent(id), ticket);
+      else await projects(ticket);
+    } catch (e) {
+      if (ticket === navigation) showError(e);
+    } finally {
+      if (ticket === navigation) main.setAttribute('aria-busy', 'false');
+    }
+  }
+  $('theme').onclick = () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('agentflow.theme.v3', root.dataset.theme);
+  };
+  window.addEventListener('hashchange', navigate);
+  window.addEventListener('beforeunload', (e) => {
+    if (hasChanges()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+  navigate();
+})();
