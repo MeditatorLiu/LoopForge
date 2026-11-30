@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { api, waitFor } from '../lib/api.mjs';
 import { cfg } from '../lib/env.mjs';
 import { reportTeam } from '../lib/doc-reports.mjs';
@@ -57,6 +57,7 @@ test('download the frozen water report and compare its reviewed supplement', asy
   }
   const labels = [];
   const firstReceipt = '首批签收 45 份。';
+  const sectionNote = '新增断面编号沿用首批。';
   const initialScope = '本版仅列首批交接。';
   const revisedScope = '补测后累计签收 47 份。';
   for (const [i, sec] of data.sections.entries()) {
@@ -66,7 +67,7 @@ test('download the frozen water report and compare its reviewed supplement', asy
     if (!i) labels.push(...sources.map((source) => source.title + ' · ' + source.marker));
     await req(writer, 'POST', '/api/doc-report-suggestions/' + result.id + '/decide', {
       decision: 'accept', baseVersion: sec.version, placement: 'append',
-      finalText: i ? ['**交叉确认' + b + '**，另见' + a, firstReceipt, initialScope].join('\n')
+      finalText: i ? ['**交叉确认' + b + '**，另见' + a, firstReceipt, sectionNote, initialScope].join('\n')
         : '采样计数' + a + '，交接计数' + b,
     });
   }
@@ -236,8 +237,10 @@ test('download the frozen water report and compare its reviewed supplement', asy
   await compare.click();
   const diff = await (await response).json();
   const lines = diff.files.find(f => f.assetName === '交叉复核').lines;
-  expect(lines).toEqual(expect.arrayContaining([['ctx', firstReceipt], ['del', initialScope], ['add', revisedScope]]));
+  expect(lines).toEqual(expect.arrayContaining([['ctx', firstReceipt], ['ctx', sectionNote], ['del', initialScope], ['add', revisedScope]]));
   const comparison = page.locator('.version-diff').filter({ hasText: firstReceipt });
+  const contextHint = page.getByText('仅显示有变化的行及附近内容，完整正文请打开版本。', { exact: true });
+  await expect(contextHint).toBeVisible();
   const oldSide = comparison.locator('.panel').first();
   const newSide = comparison.locator('.panel').last();
   for (const width of [1280, 390]) {
@@ -250,9 +253,24 @@ test('download the frozen water report and compare its reviewed supplement', asy
     await comparison.screenshot({ path: info.outputPath('release-diff-' + width + '.png') });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
-  await expect(oldSide.getByText('删除', { exact: true }).locator('..')).toContainText(initialScope);
-  await expect(newSide.getByText('新增', { exact: true }).locator('..')).toContainText(revisedScope);
-  await expect(comparison.locator('.report-diff-add, .report-diff-del').filter({ hasText: firstReceipt })).toHaveCount(0);
+  const cdp = await page.context().newCDPSession(page);
+  const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  await cdp.detach();
+  const byId = new Map(nodes.map(node => [node.nodeId, node]));
+  function axText(node) {
+    if (node.role.value === 'StaticText') return node.name.value;
+    return node.childIds.map(id => axText(byId.get(id))).join('');
+  }
+  const axLists = nodes.filter(node => node.role.value === 'list' && node.name.value?.endsWith(' 对比行'));
+  const axRows = axLists.map(list => ({
+    version: list.name.value,
+    rows: list.childIds.map(id => byId.get(id)).filter(n => n.role.value === 'listitem').map(axText),
+  }));
+  await writeFile(info.outputPath('release-diff-ax.json'), JSON.stringify(axRows, null, 2));
+  expect(axRows).toEqual(expect.arrayContaining([
+    { version: 'v1 对比行', rows: [firstReceipt, sectionNote, '删除行：' + initialScope] },
+    { version: 'v1.1 对比行', rows: [firstReceipt, sectionNote, '新增行：' + revisedScope] },
+  ]));
   await expect(oldSide.getByText('v1', { exact: true })).toBeVisible();
   await expect(newSide.getByText('v1.1', { exact: true })).toBeVisible();
   const moved = page.getByText('交叉复核 · 第 2 节 → 第 1 节');
@@ -260,6 +278,7 @@ test('download the frozen water report and compare its reviewed supplement', asy
   await to.selectOption(movedRevision);
   await compare.click();
   await expect(page.locator('.version-diff')).toHaveCount(0);
+  await expect(contextHint).toHaveCount(0);
   await expect(moved).toBeVisible();
   await to.selectOption('v1');
   await compare.click();

@@ -233,6 +233,17 @@ body.dr-page {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.report-diff-lines {
+  list-style: none;
+  padding: 10px;
+  background: var(--hui-soft);
+  font-family: monospace;
+}
+.report-diff-lines > li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-block-size: 1lh;
+}
 .report-diff-add {
   background: color-mix(in srgb, var(--hui-success) 16%, transparent);
 }

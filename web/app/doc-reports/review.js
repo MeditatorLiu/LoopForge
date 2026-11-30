@@ -316,17 +316,17 @@ window.docReportReviewUI = function ({
     return panel('过程资料', load);
   }
   function diffSide(version, lines, change) {
-    const passage = el('pre');
+    const passage = el('ul', undefined, 'report-diff-lines');
+    passage.setAttribute('aria-label', version + ' 对比行');
     for (const [kind, text] of lines) {
       if (kind !== 'ctx' && kind !== change) continue;
-      if (passage.hasChildNodes()) passage.append('\n');
-      if (kind === 'ctx') {
-        passage.append(text);
-      } else {
-        const marked = el('span', undefined, 'report-diff-' + kind);
-        marked.append(el('b', kind === 'add' ? '新增' : '删除'), ' ', text);
-        passage.append(marked);
+      const line = el('li');
+      if (kind === change) {
+        line.className = 'report-diff-' + kind;
+        line.append(el('b', kind === 'add' ? '新增行：' : '删除行：'));
       }
+      line.append(text);
+      passage.append(line);
     }
     return group('panel', el('strong', version), passage);
   }
@@ -359,6 +359,7 @@ window.docReportReviewUI = function ({
             button('对比版本', async () => {
               const diff = await api(path + '/diff?from=' + code(from.value) + '&to=' + code(to.value));
               out.replaceChildren();
+              if (diff.files?.length) out.append(el('p', '仅显示有变化的行及附近内容，完整正文请打开版本。'));
               for (const f of diff.files || []) {
                 out.append(
                   el('h3', f.assetName),
