@@ -54,6 +54,7 @@ window.docReportReviewUI = function ({
     const allowed = data.allowedActions,
       ui = group('row');
     const keys = new Map();
+    let syncOpenComments;
     function transition(op, args = {}) {
       const payload = {
         expectedStateVersion: data.report.stateVersion,
@@ -95,9 +96,20 @@ window.docReportReviewUI = function ({
       if (major > 0) choices.push(['minor', '小版本 v' + major + '.' + (minor + 1)]);
       const bump = select('发版方式', choices),
         ack = field('checkbox', '确认按当前稿定稿');
+      const count = el('span', String(data.openComments));
+      const summary = el('p');
+      summary.append('定稿来源 ' + data.latestRevision.label + ' · 未解决评论 ', count, ' 条');
+      syncOpenComments = (open, edited) => {
+        if (edited || open !== data.openComments || ack.disabled) {
+          data.openComments = open;
+          count.textContent = String(open);
+          ack.checked = false;
+          ack.disabled = false;
+        }
+      };
       form.append(
         title,
-        el('p', '定稿来源 ' + data.latestRevision.label + ' · 未解决评论 ' + data.openComments + ' 条'),
+        summary,
         bump,
       );
       form.append(
@@ -111,14 +123,22 @@ window.docReportReviewUI = function ({
           ),
           button(
             '确认定稿',
-            () => {
+            async () => {
               if (!ack.checked) throw new Error('请先确认已核对当前稿。');
-              return transition('release', {
-                bump: bump.value,
-                expectedRevisionId: data.report.latestRevisionId,
-                acknowledgeOpenComments: ack.checked,
-                expectedOpenComments: data.openComments,
-              });
+              try {
+                await transition('release', {
+                  bump: bump.value,
+                  expectedRevisionId: data.report.latestRevisionId,
+                  acknowledgeOpenComments: ack.checked,
+                  expectedOpenComments: data.openComments,
+                });
+              } catch (err) {
+                if (err.code === 'comment_count_changed') {
+                  ack.checked = false;
+                  ack.disabled = true;
+                }
+                throw err;
+              }
             },
             'primary',
           ),
@@ -150,11 +170,15 @@ window.docReportReviewUI = function ({
           '#/r/' + code(data.report.id) + '/v/' + code(data.releases[0].label),
         ),
       );
-    return ui;
+    return { ui, syncOpenComments };
   }
-  function comments(data, path, section) {
-    async function load(body) {
+  function comments(data, path, section, syncOpenComments) {
+    let latest = 0;
+    async function load(body, edited = false) {
+      const request = ++latest;
       const rows = await api(path + '/comments');
+      if (request !== latest || !body.isConnected) return;
+      syncOpenComments?.(rows.filter((r) => r.status === 'open').length, edited);
       body.replaceChildren();
       for (const r of rows) {
         const item = group(
@@ -185,7 +209,7 @@ window.docReportReviewUI = function ({
                 sectionId: r.sectionId,
                 revisionRef: r.revisionId || 'draft',
               });
-              await load(body);
+              await load(body, true);
             }),
           );
           item.append(reply);
@@ -203,7 +227,7 @@ window.docReportReviewUI = function ({
                 status: r.status === 'open' ? 'resolved' : 'open',
                 rowVersion: r.rowVersion,
               });
-              await load(body);
+              await load(body, true);
             }),
           );
         }
@@ -221,7 +245,7 @@ window.docReportReviewUI = function ({
               body: input.value,
               sectionId: section.sectionId,
             });
-            await load(body);
+            await load(body, true);
           }),
         );
       }

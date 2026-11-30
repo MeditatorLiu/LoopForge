@@ -34,7 +34,7 @@
     structure_conflict: '章节顺序已变化，请刷新后重试。',
     state_conflict: '报告状态已变化，请刷新后重试。',
     space_conflict: '空间设置已变化，请刷新后重试。',
-    comment_count_changed: '未解决评论数量已变化，请刷新并重新核对。',
+    comment_count_changed: '未解决评论数量已变化。请重新展开评论或刷新页面，核对后再确认定稿。',
     acknowledgement_required: '请确认已核对退回意见和未解决评论。',
     return_feedback_required: '请填写退回意见或在本轮留下评论。',
     project_quota_exceeded: '项目资料容量已满。',
@@ -674,6 +674,7 @@
       }
       $('crumb').replaceChildren(link(space.name, '#/p/' + code(space.projectId)));
       const editor = group('panel', heading, group('row', status), body, controls, conflict, preview);
+      const reviewControls = review.controls(data, space, updateWorkspace);
       main.replaceChildren(
         el(
           'h1',
@@ -684,7 +685,7 @@
               : data.report.title,
         ),
         top,
-        review.controls(data, space, updateWorkspace),
+        reviewControls.ui,
         group(
           'bench',
           outline,
@@ -697,7 +698,7 @@
             }),
             ai.knowledge(space, data),
             learning.learnings(space, id),
-            review.comments(data, path, section),
+            review.comments(data, path, section, reviewControls.syncOpenComments),
             review.history(data, path),
             review.materials(space, data),
           ),

@@ -28,6 +28,9 @@ func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, "06-report-
 func TestDocReportLocalViewportBrowser(t *testing.T) {
 	runReportBrowser(t, "08-report-viewport.spec.mjs")
 }
+func TestDocReportLocalReleaseCommentsBrowser(t *testing.T) {
+	runReportBrowser(t, "09-report-release-comments.spec.mjs")
+}
 func TestDocReportLocalWordBrowser(t *testing.T) {
 	if os.Getenv("DOC_REPORT_TEST_WORD") != "1" {
 		t.Skip("set DOC_REPORT_TEST_WORD=1 to verify the local Word converter")
