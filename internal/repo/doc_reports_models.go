@@ -100,6 +100,7 @@ type docReportBlob struct {
 func (docReportBlob) TableName() string { return "doc_report_blobs" }
 
 type docReportRevision struct {
+	Title            string    `gorm:"size:300;not null;default:''" json:"title"`
 	ID               string    `gorm:"size:64;primaryKey" json:"id"`
 	ReportID         string    `gorm:"size:64;uniqueIndex:uk_doc_report_revisions_seq;index:idx_doc_report_revisions_report_created" json:"reportId"`
 	ProjectID        string    `gorm:"size:64" json:"projectId"`

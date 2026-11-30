@@ -209,7 +209,7 @@ func (w *reportWorkspace) release(q DocReportRequest) error {
 	if minor != 0 {
 		bump = "minor"
 	}
-	release := docReportRelease{ID: drID("rel"), ProjectID: w.project.ID, ReportID: w.report.ID, Title: w.report.Title, Writers: snap.Writers, Reviewers: snap.Reviewers, Major: major, Minor: minor, Label: docreport.FormatReleaseLabel(major, minor), Bump: bump, SourceRevisionID: q.ExpectedRevisionID, ContentHash: snap.Hash, ReleasedBy: w.actor.ID, Note: q.Note, ReleasedOverReturn: returned, OpenCommentsAtRelease: open}
+	release := docReportRelease{ID: drID("rel"), ProjectID: w.project.ID, ReportID: w.report.ID, Title: snap.Title, Writers: snap.Writers, Reviewers: snap.Reviewers, Major: major, Minor: minor, Label: docreport.FormatReleaseLabel(major, minor), Bump: bump, SourceRevisionID: q.ExpectedRevisionID, ContentHash: snap.Hash, ReleasedBy: w.actor.ID, Note: q.Note, ReleasedOverReturn: returned, OpenCommentsAtRelease: open}
 	if err = w.tx.Create(&release).Error; err != nil {
 		return err
 	}

@@ -105,6 +105,19 @@ test('report team drafts, reviews, returns, releases and starts a new report', a
     { token: personal.token, expect: 403 },
   );
   await req(outsider, 'GET', path, undefined, 404);
+  await req(
+    owner,
+    'PATCH',
+    path,
+    { reviewers: [writer.id], expectedStateVersion: current.report.stateVersion },
+    409,
+  );
+  const snapshotTitle = (await req(writer, 'GET', path + '/revisions/rev-1')).title;
+  current = await req(owner, 'PATCH', path, {
+    title: '下一期工作标题',
+    expectedStateVersion: current.report.stateVersion,
+  });
+  assert.equal((await req(writer, 'GET', path + '/revisions/rev-1')).title, snapshotTitle);
   await transition(reviewer, 'claim');
   await req(reviewer, 'PUT', section, {
     body: '复核结论 [[cite:m1]]',

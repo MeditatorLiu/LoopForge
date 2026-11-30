@@ -32,12 +32,23 @@
     project_quota_exceeded: '项目资料容量已满。',
     file_too_large: '文件超过单个资料限额。',
     unclaim_required: '请先交接本轮校审，再调整认领人的分工。',
+    last_section: '报告至少需要保留一个章节。',
+    section_conflict: '章节已有其他修改，请核对后合并。',
+    revision_conflict: '送审版本已变化，请刷新后重新核对。',
+    comment_conflict: '评论状态已变化，请刷新后确认。',
+    project_archived: '项目已归档，当前仅可阅读。',
+    project_owner_required: '请先在项目中指定负责人。',
+    invalid_title: '请输入 1 至 300 字的报告标题。',
+    integrity_error: '版本内容校验失败，请联系项目管理员。',
+    text_unsupported: '此文件暂不支持提取正文，可下载原件。',
+    invalid_comment: '请填写有效的评论正文。',
     invalid_transition: '报告状态已变化，请刷新后重试。',
     draft_frozen: '草稿已送审。请保留本地修改。',
   };
   let flush = async () => {},
     hasChanges = () => false,
     activeHash = '',
+    deferredHash = '',
     navigation = 0;
   function el(tag, text, cls) {
     const n = document.createElement(tag);
@@ -55,7 +66,7 @@
     $('notice').hidden = !text;
   }
   function showError(e) {
-    notice(messages[e.code] || e.message);
+    notice(messages[e.code] || (e.code ? '操作未完成，请刷新后核对权限和报告状态。' : e.message));
   }
   function button(text, fn, cls) {
     const n = el('button', text, cls);
@@ -349,6 +360,7 @@
       let timer,
         pending,
         server,
+        frozen = false,
         composing = false;
       const dirty = () => heading.value !== section.heading || body.value !== section.body;
       hasChanges = dirty;
@@ -363,6 +375,11 @@
           Object.assign(section, theirs);
           server = null;
           conflict.hidden = true;
+          if (useRemote) {
+            notice();
+            render();
+            return;
+          }
           return save();
         };
         conflict.hidden = false;
@@ -383,6 +400,7 @@
       async function save() {
         clearTimeout(timer);
         if (pending) await pending;
+        if (frozen) throw new Error('请先复制或放弃未保存的修改。');
         if (server) throw new Error('请先解决章节冲突。');
         if (composing) throw new Error('请先完成输入。');
         if (!dirty()) return;
@@ -396,6 +414,8 @@
           .then((updated) => {
             Object.assign(section, updated);
             status.textContent = dirty() ? '待保存' : '已保存';
+            const active = outline.querySelector('[aria-current=true]');
+            if (active) active.textContent = updated.heading || '无标题章节';
           })
           .catch((e) => {
             status.textContent = '未保存';
@@ -403,6 +423,23 @@
               server = e.current;
               resolve(server);
               throw new Error('请核对服务端和本地版本。');
+            }
+            if (['draft_frozen', 'project_archived', 'forbidden', 'not_found'].includes(e.code)) {
+              frozen = true;
+              conflict.hidden = false;
+              conflict.replaceChildren(
+                el('p', '草稿已冻结或权限已变化。本地修改尚未保存。'),
+                button('复制未保存文字', async () => {
+                  await navigator.clipboard.writeText(heading.value + '\n' + body.value);
+                  status.textContent = '本地文字已复制';
+                }),
+                button('放弃本地修改并继续', async () => {
+                  flush = async () => {};
+                  hasChanges = () => false;
+                  location.hash = deferredHash || '#/p/' + code(space.projectId);
+                  deferredHash = '';
+                }),
+              );
             }
             throw e;
           })
@@ -415,6 +452,7 @@
       flush = save;
       function schedule() {
         clearTimeout(timer);
+        if (server || frozen) return;
         status.textContent = '待保存';
         if (!composing) timer = setTimeout(() => save().catch(showError), 1500);
       }
@@ -464,21 +502,29 @@
             }),
           ),
         );
-      const controls = group(
-        'row',
-        button('预览', async () => {
-          const result = await api('/api/doc-reports/preview', 'POST', {
-            projectId: space.projectId,
-            reportId: id,
-            markdown: body.value,
-          });
-          preview.replaceChildren(el('h2', heading.value));
-          const content = el('article');
-          content.innerHTML = result.html;
-          preview.append(content, ...result.lint.map((v) => el('small', v)));
-          preview.hidden = false;
-        }),
-      );
+      async function showPreview() {
+        const result = await api('/api/doc-reports/preview', 'POST', {
+          projectId: space.projectId,
+          reportId: id,
+          markdown: body.value,
+        });
+        const article = el('article');
+        article.innerHTML = result.html;
+        preview.replaceChildren(el('h2', heading.value), article, ...result.lint.map((v) => el('small', v)));
+        preview.hidden = false;
+      }
+      const controls = group('row');
+      if (editable) controls.append(button('预览', showPreview));
+      else {
+        body.hidden = heading.hidden = true;
+        const showRaw = button('查看原文', async () => {
+          body.hidden = heading.hidden = !body.hidden;
+          preview.hidden = !body.hidden;
+          showRaw.textContent = body.hidden ? '查看原文' : '查看排版';
+        });
+        controls.append(showRaw);
+        showPreview().catch(showError);
+      }
       if (editable) {
         controls.append(button('保存草稿', save));
         for (const [delta, t] of [
@@ -630,11 +676,13 @@
     try {
       await flush();
     } catch (e) {
+      deferredHash = dest;
       history.replaceState(null, '', activeHash || '#/');
       showError(e);
       return;
     }
     const ticket = ++navigation;
+    deferredHash = '';
     activeHash = dest;
     flush = async () => {};
     hasChanges = () => false;

@@ -554,6 +554,9 @@ func (w *reportWorkspace) patch(q DocReportRequest) (any, error) {
 			if w.round.State == "claimed" && !slices.Contains(q.Reviewers, w.round.ReviewerID) {
 				return nil, drError(409, "unclaim_required")
 			}
+			if w.report.State == "in_review" && !w.space.Settings.AllowSelfReview && !slices.ContainsFunc(q.Reviewers, func(id int64) bool { return id != w.round.SubmittedBy && w.granted(id, "reviewer") }) {
+				return nil, drError(409, "eligible_reviewer_required")
+			}
 			if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
 				return nil, err
 			}

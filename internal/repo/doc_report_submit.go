@@ -95,7 +95,7 @@ func (w *reportWorkspace) freeze(kind, reviewID, note, originalHash string) (*do
 		return nil, err
 	}
 	seq := w.report.LastRevisionSeq + 1
-	rev := docReportRevision{ID: drID("rev"), ProjectID: w.project.ID, ReportID: w.report.ID, Seq: seq, Label: fmt.Sprintf("rev-%d", seq), Kind: kind, ParentRevisionID: w.report.LatestRevisionID, ContentHash: blob.Hash, ReviewID: reviewID, AuthorID: w.actor.ID, Note: note}
+	rev := docReportRevision{Title: w.report.Title, ID: drID("rev"), ProjectID: w.project.ID, ReportID: w.report.ID, Seq: seq, Label: fmt.Sprintf("rev-%d", seq), Kind: kind, ParentRevisionID: w.report.LatestRevisionID, ContentHash: blob.Hash, ReviewID: reviewID, AuthorID: w.actor.ID, Note: note}
 	if err = w.tx.Create(&rev).Error; err != nil {
 		return nil, err
 	}

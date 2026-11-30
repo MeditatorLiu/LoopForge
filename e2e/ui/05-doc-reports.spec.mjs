@@ -88,11 +88,18 @@ test('report team edits, returns and confirms an immutable release from the work
     await peer.screenshot({ path: info.outputPath('report-dark.png') });
     await peer.getByRole('button', { name: '送审', exact: true }).click();
     await expect(peer.getByText(/送审版本 rev-1/)).toBeVisible();
+    await page.getByLabel('章节正文').fill('未保存的本地改稿');
+    await page.getByRole('link', { name: projectName }).click();
+    await expect(page.getByRole('button', { name: '复制未保存文字' })).toBeVisible();
+    await page.getByRole('button', { name: '放弃本地修改并继续' }).click();
+    await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     await reader.goto(projectURL);
     await reader.getByRole('button', { name: '待我处理' }).click();
     await reader.getByRole('link', { name: '协作报告' }).click();
     await expect(reader.getByText(/送审版本 rev-1/)).toBeVisible();
     await reader.getByRole('button', { name: '摘要', exact: true }).click();
+    await expect(reader.locator('article strong')).toHaveText('共同结论');
+    await reader.getByRole('button', { name: '查看原文' }).click();
     await expect(reader.getByLabel('章节正文')).toHaveValue('**共同结论**');
     await expect(reader.getByLabel('章节正文')).not.toBeEditable();
     await reader.getByRole('button', { name: '认领校审' }).click();

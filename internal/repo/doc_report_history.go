@@ -81,6 +81,10 @@ func (w *reportWorkspace) snapshot(ref string) (DocReportSnapshot, error) {
 		if err := db.Where("id=? OR label=?", ref, ref).Take(&r).Error; err != nil {
 			return s, err
 		}
+		s.Title = r.Title
+		if s.Title == "" {
+			s.Title = "历史送审稿（原始标题未记录）"
+		}
 		s.RevisionID = r.ID
 		s.Label = r.Label
 		s.Hash = r.ContentHash
