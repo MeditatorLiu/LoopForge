@@ -249,3 +249,26 @@ body.dr-page {
     grid-column: 1;
   }
 }
+
+/* Keep the two passages readable when a suggestion opens in the review drawer. */
+.dr-page .review-drawer .version-diff {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.dr-page .review-drawer .version-diff .panel {
+  padding: 10px;
+  margin: 0;
+}
+.dr-page .review-drawer .version-diff pre {
+  margin: 6px 0 0;
+  font: inherit;
+}
+.dr-page .review-drawer textarea {
+  min-height: 6em;
+}
+@media (min-width: 1100px) {
+  .dr-page .bench:has(.review-drawer details[open] .version-diff) {
+    grid-template-columns: minmax(140px, 0.6fr) minmax(330px, 1.55fr) minmax(380px, 1.4fr);
+  }
+}
