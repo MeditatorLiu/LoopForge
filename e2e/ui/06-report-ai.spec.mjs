@@ -119,6 +119,17 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await admin.getByRole('button', { name: '确认批准并启用' }).click();
     await expect(admin.getByText('技能 · 已启用 · 整个项目 · 第 1 版')).toBeVisible();
     await admin.screenshot({ path: info.outputPath('released-learning.png') });
+    await reader.getByText('知识库绑定', { exact: true }).click();
+    await reader.getByRole('button', { name: '撤销绑定' }).click();
+    await expect(reader.getByText('项目共享 · 已撤销')).toBeVisible();
+    const [learning] = await req(owner, 'GET', space + '/learnings?status=approved');
+    await admin.getByRole('link', { name: '返回报告' }).click();
+    await admin.getByText('归档管理', { exact: true }).click();
+    await admin.getByRole('button', { name: '归档报告' }).click();
+    await expect(admin.getByText('已归档', { exact: true })).toBeVisible();
+    await admin.getByRole('link', { name: project.name, exact: true }).click();
+    await admin.getByText('项目经验与技能', { exact: true }).click();
+    await expect(admin.getByText('来源报告 · 受控模型写作（已归档）')).toBeVisible();
     const other = await req(owner, 'POST', space + '/reports', {
       title: '复用经验的次份报告',
       template: 'blank',
@@ -137,6 +148,12 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     });
     expect(denied.data.code).toBe('not_found');
     await admin.getByText('管理已启用版本', { exact: true }).click();
+    await expect(admin.getByRole('button', { name: '另起修订候选' })).toHaveCount(0);
+    await api('POST', '/api/doc-report-learnings/' + learning.id + '/decide',
+      { decision: 'retire', rowVersion: learning.rowVersion },
+      { cookie: reviewer.cookie, headers, expect: 403 });
+    await admin.getByLabel('审批备注').fill('替换已归档项目经验');
+    await admin.screenshot({ path: info.outputPath('retire-from-project.png') });
     await admin.getByRole('button', { name: '确认停用此版本' }).click();
     await expect(admin.getByText('技能 · 已停用 · 整个项目 · 第 1 版')).toBeVisible();
     await page.getByRole('button', { name: '放弃建议' }).click();
@@ -145,10 +162,13 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await page.getByRole('button', { name: '生成写作建议' }).click();
     await expect(page.getByLabel('待采纳正文')).toHaveValue(/^合成写作建议 \[\[cite:rel_/);
     await expect(page.getByLabel('待采纳正文')).not.toHaveValue(/采纳之前逐项核对资料来源/);
-    await reader.getByText('知识库绑定', { exact: true }).click();
-    await reader.getByRole('button', { name: '撤销绑定' }).click();
-    await expect(reader.getByText('项目共享 · 已撤销')).toBeVisible();
+    expect((await req(writer, 'GET', reportPath)).report.state).toBe('archived');
     expect(await req(writer, 'GET', reportPath + '/revisions/v1')).toEqual(frozen);
+    const events = await req(owner, 'GET', reportPath + '/events');
+    const audit = events.filter((e) => e.action === 'learning_retire' && e.subjectId === learning.id);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorId: owner.id, fromState: 'approved', toState: 'retired' });
+    expect(JSON.parse(audit[0].payloadJson)).toMatchObject({ note: '替换已归档项目经验', scope: 'project' });
   } finally {
     await Promise.all([page, reader, admin].map((p) => p.context().close()));
   }

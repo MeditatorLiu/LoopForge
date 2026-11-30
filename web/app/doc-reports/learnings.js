@@ -36,7 +36,7 @@ window.docReportLearningUI = function ({
   const scopes = { report: '指定报告', project: '整个项目', platform: '全平台' };
   function learnings(space, reportId = '') {
     const base = spacePath(space.projectId);
-    return panel('经验与技能', async function load(body, box) {
+    return panel(reportId ? '经验与技能' : '项目经验与技能', async function load(body, box) {
       const query = new URLSearchParams({ includePlatform: '1' });
       if (reportId) query.set('reportId', reportId);
       const rows = await api(base + '/learnings?' + query);
@@ -48,6 +48,7 @@ window.docReportLearningUI = function ({
       }
       const canManage = space.allowedActions.includes('learning_decision');
       const reports = canManage ? await api(base + '/reports') : [];
+      const origins = new Map(reports.map((r) => [r.id, r]));
       for (const row of rows) {
         const item = group(
           'panel',
@@ -70,8 +71,18 @@ window.docReportLearningUI = function ({
         if (row.retireHint) item.append(el('p', '停用建议 · ' + row.retireHint));
         if (row.reviewNote) item.append(el('p', '审批记录 · ' + row.reviewNote));
         body.append(item);
-        if (!canManage || row.projectId !== space.projectId || !['approved', 'proposed'].includes(row.status))
-          continue;
+        const origin = origins.get(row.originReportId);
+        if (origin) {
+          const suffix = origin.state === 'archived' ? '（已归档）' : '';
+          item.append(el('small', '来源报告 · ' + origin.title + suffix));
+        }
+        if (
+          !canManage || row.projectId !== space.projectId ||
+          (row.scope === 'platform' && !space.allowedActions.includes('approve_platform_learning')) ||
+          !['approved', 'proposed'].includes(row.status)
+        ) continue;
+        const canEdit = origin && origin.state !== 'archived';
+        if (!canEdit && row.status === 'proposed') continue;
         const title = field('text', '沉淀标题', row.title),
           description = field('text', '沉淀说明', row.description || '');
         const text = el('textarea');
@@ -104,20 +115,13 @@ window.docReportLearningUI = function ({
           audience: audience.value,
         });
         const form = el('details');
-        form.append(
-          el('summary', row.status === 'proposed' ? '审批候选' : '管理已启用版本'),
-          title,
-          description,
-          text,
-          audience,
-          note,
-        );
+        form.append(el('summary', row.status === 'proposed' ? '审批候选' : '管理已启用版本'));
+        if (canEdit) form.append(title, description, text, audience);
+        form.append(note);
         item.append(form);
         if (row.status === 'approved') {
-          form.append(
-            button('另起修订候选', () => decide('revise', edits())),
-            button('确认停用此版本', () => decide('retire')),
-          );
+          if (canEdit) form.append(button('另起修订候选', () => decide('revise', edits())));
+          form.append(button('确认停用此版本', () => decide('retire')));
           continue;
         }
         const entries = [

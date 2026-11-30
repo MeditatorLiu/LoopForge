@@ -257,5 +257,9 @@ func (w *reportWorkspace) recordLearningDecision(v *DocReportLearning, q DocRepo
 	if err != nil {
 		return err
 	}
-	return w.tx.Create(&docReportEvent{ProjectID: w.project.ID, ReportID: v.ReportID, ActorID: w.actor.ID, Action: "learning_" + q.Decision, SubjectID: v.ID, ToState: v.Status, PayloadJSON: string(payload)}).Error
+	event := docReportEvent{ProjectID: w.project.ID, ReportID: v.ReportID, ActorID: w.actor.ID, Action: "learning_" + q.Decision, SubjectID: v.ID, ToState: v.Status, PayloadJSON: string(payload)}
+	if q.Decision == "retire" {
+		event.FromState = "approved"
+	}
+	return w.tx.Create(&event).Error
 }

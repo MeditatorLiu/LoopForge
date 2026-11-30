@@ -138,16 +138,47 @@ func TestDocReportReleaseLearnings(t *testing.T) {
 	if len(publicList) != 1 || publicList[0].ID != public.ID || publicList[0].OriginRunID != "" || publicList[0].Rationale != "" || publicList[0].ReportID != "" {
 		t.Fatal(publicList)
 	}
+	pending := dec(admin, *public, "revise", "", false, "")
+	act(owner, "archive", DocReportRequest{})
+	dec(admin, *pending, "approve", "platform", true, "forbidden")
+	dec(admin, *pending, "reject", "", false, "forbidden")
+	dec(admin, *pending, "retire", "", false, "learning_conflict")
+	dec(admin, *public, "revise", "", false, "forbidden")
+	dec(reviewer, *public, "retire", "", false, "forbidden")
+	dec(DocReportActor{ID: owner.ID, PlatformAdmin: true}, *public, "retire", "", false, "forbidden")
+	do(owner, "rsi", start, "forbidden")
+	do(owner, "section", DocReportRequest{SectionID: sec, BaseVersion: 1, Body: &body}, "draft_frozen")
+	do(owner, "write", DocReportRequest{SectionID: sec, DocReportAIFields: DocReportAIFields{Mode: "draft"}}, "forbidden")
+	do(reviewer, "review", DocReportRequest{}, "forbidden")
+	if !slices.Contains(learningIDs(otherID, otherSec), public.ID) {
+		t.Fatal("archiving changed approved inheritance")
+	}
 	dec(outsider, *public, "retire", "", false, "record not found")
 	dec(owner, *public, "retire", "", false, "forbidden")
-	dec(admin, *public, "retire", "", false, "")
-	if slices.Contains(learningIDs(report.ID, sec), public.ID) {
+	retired := dec(admin, *public, "retire", "", false, "")
+	dec(admin, *public, "retire", "", false, "learning_conflict")
+	if retired.Status != "retired" || retired.RowVersion != public.RowVersion+1 {
+		t.Fatal(retired)
+	}
+	if slices.Contains(learningIDs(otherID, otherSec), public.ID) {
 		t.Fatal("retired learning still active")
 	}
 	skill, _ = st.Skill(public.CatalogSkillID)
 	if !strings.HasPrefix(skill.Description, "[已退役]") {
 		t.Fatal(skill.Description)
 	}
+	var audit []docReportEvent
+	if err := st.DB.Where("report_id=? AND subject_id=? AND action='learning_retire'", report.ID, public.ID).Find(&audit).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(audit) != 1 || audit[0].ActorID != owner.ID || audit[0].FromState != "approved" || audit[0].ToState != "retired" {
+		t.Fatal(audit)
+	}
+	publicList = do(outsider, "learnings", DocReportRequest{ProjectID: "other-rsi-project", DocReportRSIFields: DocReportRSIFields{IncludePlatform: true}}, "").([]DocReportLearning)
+	if len(publicList) != 0 {
+		t.Fatal("retired platform entry is still offered", publicList)
+	}
+	act(owner, "unarchive", DocReportRequest{})
 	// Reviewing the old release after a later cycle must not absorb the new revisions.
 	act(owner, "submit", DocReportRequest{})
 	act(reviewer, "claim", DocReportRequest{})

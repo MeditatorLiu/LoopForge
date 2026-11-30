@@ -185,6 +185,11 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		}
 		projectID = parent.ProjectID
 		q.ReportID = parent.ReportID
+		if op == "learning_decision" && q.Decision == "retire" {
+			// Retirement governs reuse in the owning project. The learning keeps
+			// its origin report ID for the audit even after that report is archived.
+			q.ReportID = ""
+		}
 	}
 	if q.ReportID != "" {
 		// Resolve the immutable project ID before taking locks. Use a locking
