@@ -31,6 +31,21 @@ func TestDocReportLocalWordBrowser(t *testing.T) {
 	}
 	runReportBrowser(t, "07-report-word.spec.mjs")
 }
+
+func TestDocReportLocalWordUnavailableBrowser(t *testing.T) {
+	if os.Getenv("DOC_REPORT_BROWSER_TEST") != "1" {
+		t.Skip("set DOC_REPORT_BROWSER_TEST=1 to verify the unavailable state")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pandoc"), []byte("#!/bin/sh\necho 'Unknown option --sandbox' >&2\nexit 2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOC_REPORT_TEST_WORD", "1")
+	t.Setenv("DOC_REPORT_TEST_WORD_UNAVAILABLE", "1")
+	runReportBrowser(t, "07-report-word.spec.mjs")
+}
+
 func runReportBrowser(t *testing.T, spec string) {
 	ai := spec == "06-report-ai.spec.mjs"
 	if os.Getenv("DOC_REPORT_BROWSER_TEST") != "1" {

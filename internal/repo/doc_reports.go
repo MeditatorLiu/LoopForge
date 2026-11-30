@@ -204,7 +204,7 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		projectID = id
 	}
 	var result any
-	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources", "rsi_runs", "learnings", "rsi_access"}, op)
+	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "word_export_complete", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources", "rsi_runs", "learnings", "rsi_access"}, op)
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		w := reportWorkspace{tx: tx, actor: actor, catalog: r.catalog, runs: r.runs}
 		if !read || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" || op == "rsi_runs" {
@@ -300,7 +300,7 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 				return drError(403, "forbidden")
 			}
 		}
-		if w.caps.BreakGlass {
+		if w.caps.BreakGlass && op != "word_export_complete" {
 			if err = w.event("admin_read", op, "", ""); err != nil {
 				return err
 			}
@@ -450,6 +450,9 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 		return w.patch(q)
 	case "section", "add", "remove", "order":
 		return w.editSections(op, q)
+	case "word_export_complete":
+		// Internal completion rechecks the same read permission before delivery.
+		return nil, w.event("export", q.Ref, "", "")
 	case "history", "snapshot", "diff", "export", "events":
 		return w.readHistory(op, q)
 	case "comments", "comment", "comment_status":

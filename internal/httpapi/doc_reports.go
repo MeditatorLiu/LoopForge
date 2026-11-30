@@ -19,6 +19,7 @@ type docReportsHandlers struct {
 	*deps
 	assistant *assistantHandlers
 	jobs      reportJobSlots
+	word      reportWordConverter
 }
 
 func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
@@ -186,7 +187,16 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		switch v := result.(type) {
 		case repo.DocReportSnapshot:
 			if op == "export" && q.Format == "docx" {
-				sendReportWord(c, v)
+				file := h.word.download(c, v)
+				if file == nil {
+					return
+				}
+				q.Ref = v.Label
+				if _, err := h.repo.DocReportOperation(c.Request.Context(), actor, "word_export_complete", q); err != nil {
+					reportError(c, err)
+					return
+				}
+				sendReportFile(c, *file)
 				return
 			}
 			if c.Query("render") == "1" {
@@ -203,7 +213,7 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 					Rendered            []string `json:"rendered"`
 					References          []string `json:"references,omitempty"`
 					WordExportAvailable bool     `json:"wordExportAvailable,omitempty"`
-				}{v, rendered, references, v.Released && reportWordAvailable()})
+				}{v, rendered, references, v.Released && h.word.available()})
 				return
 			}
 		case repo.DocReportDownload:

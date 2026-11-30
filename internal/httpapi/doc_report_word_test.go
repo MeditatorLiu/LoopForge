@@ -3,10 +3,13 @@ package httpapi
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
 	"io"
+	"net/http"
 	"net/http/httptest"
-	"os/exec"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +28,10 @@ func TestDocReportWordAttachment(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequest("GET", "/", nil)
-		sendReportWord(c, s)
+		var converter reportWordConverter
+		if file := converter.download(c, s); file != nil {
+			sendReportFile(c, *file)
+		}
 		return rec
 	}
 	t.Run("unavailable", func(t *testing.T) {
@@ -34,8 +40,9 @@ func TestDocReportWordAttachment(t *testing.T) {
 			t.Fatal(rec.Code, rec.Body.String())
 		}
 	})
-	if _, err := exec.LookPath("pandoc"); err != nil {
-		t.Skip("local pandoc is optional")
+	var local reportWordConverter
+	if !local.available() {
+		t.Skip("requires local Pandoc with sandboxed DOCX output")
 	}
 	rec := render()
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != reportWordMIME {
@@ -79,5 +86,100 @@ func TestDocReportWordAttachment(t *testing.T) {
 	}
 	if strings.Contains(document, "[[cite:") {
 		t.Fatal("unresolved citation")
+	}
+}
+
+// Exercise the authenticated release routes with a separate handler cache per
+// installation. The temporary executable only returns a synthetic package.
+func testReportWordAudit(t *testing.T, st *repo.Store, reportID, cookie string) {
+	var sample bytes.Buffer
+	z := zip.NewWriter(&sample)
+	for _, name := range []string{"[Content_Types].xml", "_rels/.rels", "word/document.xml"} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, "<fixture/>"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name, script, code string
+		available          bool
+		calls              int
+	}{
+		{"missing", "", "word_export_unavailable", false, 0},
+		{"unsupported-sandbox", `echo 'Unknown option --sandbox' >&2; exit 2`, "word_export_unavailable", false, 1},
+		{"invalid-probe-output", "echo invalid; exit 0", "word_export_unavailable", false, 1},
+		{"conversion-fails", `[ "$SOURCE_DATE_EPOCH" = 0 ] || exit 1`, "word_export_failed", true, 2},
+		{"invalid-download", `[ "$SOURCE_DATE_EPOCH" = 0 ] || { echo invalid; exit 0; }`, "word_export_failed", true, 2},
+		{"supported", ":", "", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			if tc.script != "" {
+				if err := os.WriteFile(filepath.Join(dir, "sample"), sample.Bytes(), 0600); err != nil {
+					t.Fatal(err)
+				}
+				sh := `#!/bin/sh
+printf . >> "${0%/*}/calls"
+[ "$1" = --sandbox ] && [ "$2" = --data-dir ] && [ "$3" -ef . ] && [ "$4" = --from=html ] && [ "$5" = --to=docx ] || exit 2
+` + tc.script + "\n" + `exec /bin/cat "${0%/*}/sample"`
+				if err := os.WriteFile(filepath.Join(dir, "pandoc"), []byte(sh), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g := gin.New()
+			registerDocReportRoutes(g, &docReportsHandlers{deps: &deps{repo: st}})
+			get := func(suffix string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest("GET", "/api/doc-reports/"+reportID+"/revisions/v1"+suffix, nil)
+				r.AddCookie(&http.Cookie{Name: authCookieName, Value: cookie})
+				rec := httptest.NewRecorder()
+				g.ServeHTTP(rec, r)
+				return rec
+			}
+			exportCount := func() int64 {
+				var n int64
+				if err := st.DB.Table("doc_report_events").Where("report_id=? AND action='export' AND subject_id='v1'", reportID).Count(&n).Error; err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			before := exportCount()
+			for range 2 {
+				rec := get("?render=1")
+				var view struct{ WordExportAvailable bool }
+				if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &view) != nil || view.WordExportAvailable != tc.available {
+					t.Fatal(rec.Code, rec.Body.String())
+				}
+			}
+			download := get("/export?format=docx")
+			want := before
+			if tc.code == "" {
+				if download.Code != 200 || !bytes.Equal(download.Body.Bytes(), sample.Bytes()) {
+					t.Fatal(download.Code)
+				}
+				want++
+			} else {
+				var problem struct{ Code string }
+				if download.Code != 503 || json.Unmarshal(download.Body.Bytes(), &problem) != nil || problem.Code != tc.code {
+					t.Fatal(download.Code, download.Body.String())
+				}
+			}
+			if got := exportCount(); got != want {
+				t.Fatalf("exports %d, want %d", got, want)
+			}
+			if tc.script != "" {
+				calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+				if err != nil || len(calls) != tc.calls {
+					t.Fatalf("converter calls %d, want %d: %v", len(calls), tc.calls, err)
+				}
+			}
+		})
 	}
 }

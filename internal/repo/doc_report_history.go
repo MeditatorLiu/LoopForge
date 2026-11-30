@@ -168,12 +168,12 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 	if q.Format != "html" && q.Format != "md" && q.Format != "docx" {
 		return nil, drError(400, "invalid_format")
 	}
-	if err = w.event("export", s.Label, "", ""); err != nil {
-		return nil, err
-	}
 	if q.Format == "docx" {
 		// Convert the authorized, frozen snapshot after this transaction closes.
 		return s, nil
+	}
+	if err = w.event("export", s.Label, "", ""); err != nil {
+		return nil, err
 	}
 	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, s.Sources)
 	return DocReportDownload{Name: w.report.ID + "-" + s.Label + "." + q.Format, Mime: mime, Data: []byte(data)}, nil

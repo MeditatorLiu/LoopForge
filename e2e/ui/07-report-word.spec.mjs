@@ -117,6 +117,17 @@ test('download the published Chinese report after the next draft changes', async
       expect(html.labels).toEqual(labels);
     }
   }
+  const exportsForRelease = async () => (await req(reviewer, 'GET', path + '/events'))
+    .filter((event) => event.action === 'export' && event.subjectId === 'v1');
+  const earlierExports = await exportsForRelease();
+  expect(earlierExports).toHaveLength(2); // Markdown and HTML
+  if (process.env.DOC_REPORT_TEST_WORD_UNAVAILABLE === '1') {
+    await expect(page.getByText('此服务器的 Word 转换器不可用。')).toBeVisible();
+    await expect(page.getByRole('link', { name: '下载可编辑 Word' })).toHaveCount(0);
+    expect((await req(reviewer, 'GET', exportAt('v1'), undefined, 503)).code).toBe('word_export_unavailable');
+    expect(await exportsForRelease()).toEqual(earlierExports);
+    return;
+  }
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '下载可编辑 Word' }).click();
   const file = await download;
@@ -142,4 +153,7 @@ test('download the published Chinese report after the next draft changes', async
   expect(body.lists).toBeGreaterThan(0);
   expect(body.text).not.toContain('下一版尚未发布的文字');
   expect(await file.failure()).toBeNull();
+  const afterDownload = await exportsForRelease();
+  expect(afterDownload).toHaveLength(earlierExports.length + 1);
+  expect(afterDownload.at(-1).actorId).toBe(reviewer.id);
 });

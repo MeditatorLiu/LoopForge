@@ -112,8 +112,15 @@ func TestDocReportRoutesHaveACLCases(t *testing.T) {
 	req("writer", "POST", path+"/actions/submit", submit, 200)
 	req("writer", "PUT", section, edit, 409)
 	req("reviewer", "GET", path, nil, 200)
+	comment := req("reviewer", "POST", path+"/comments", map[string]string{"body": "Synthetic comment"}, 200)
+	state := got
+	for _, step := range []struct{ actor, op string }{{"reviewer", "claim"}, {"reviewer", "complete_review"}, {"writer", "release"}} {
+		state = req(step.actor, "POST", path+"/actions/"+step.op, map[string]any{"expectedStateVersion": state["report"].(map[string]any)["stateVersion"], "expectedRevisionId": state["latestRevision"].(map[string]any)["id"], "idempotencyKey": "matrix-" + step.op, "acknowledgeOpenComments": true}, 200)
+	}
+	t.Run("WordExportAudit", func(t *testing.T) {
+		testReportWordAudit(t, st, id, cookies["reviewer"])
+	})
 	t.Run("AllReportRoutesIsolateProjectData", func(t *testing.T) {
-		comment := req("reviewer", "POST", path+"/comments", map[string]string{"body": "Synthetic comment"}, 200)
 		material, err := st.DocReportOperation(t.Context(), repo.DocReportActor{ID: users["writer"].ID}, "upload", repo.DocReportRequest{ProjectID: p.ID, ReportID: id, Upload: &repo.DocReportUpload{Name: "notes.txt", Mime: "text/plain", Content: []byte("Synthetic")}})
 		if err != nil {
 			t.Fatal(err)
@@ -126,10 +133,7 @@ func TestDocReportRoutesHaveACLCases(t *testing.T) {
 		if err = json.Unmarshal(buf, &m); err != nil || m.ID == "" {
 			t.Fatal(err)
 		}
-		state := got
-		for _, step := range []struct{ actor, op string }{{"reviewer", "claim"}, {"reviewer", "complete_review"}, {"writer", "release"}} {
-			state = req(step.actor, "POST", path+"/actions/"+step.op, map[string]any{"expectedStateVersion": state["report"].(map[string]any)["stateVersion"], "expectedRevisionId": state["latestRevision"].(map[string]any)["id"], "idempotencyKey": "matrix-" + step.op, "acknowledgeOpenComments": true}, 200)
-		}
+
 		learning := repo.DocReportLearning{ID: "learning-fixture", ReportID: id, ProjectID: p.ID, Status: "proposed", Scope: "report", ScopeReportID: id, Kind: "experience", Title: "合成经验", Body: "核对数字与单位。", Audience: "both", RowVersion: 1, Version: 1}
 		if err := st.DB.Create(&learning).Error; err != nil {
 			t.Fatal(err)

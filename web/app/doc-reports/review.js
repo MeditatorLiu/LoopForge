@@ -373,7 +373,7 @@ window.docReportReviewUI = function ({
     if (s.released) {
       if (s.wordExportAvailable)
         files.append(link('下载可编辑 Word', path + '/revisions/' + code(ref) + '/export?format=docx'));
-      else files.append(el('small', '此服务器尚未配置 Word 导出。'));
+      else files.append(el('small', '此服务器的 Word 转换器不可用。'));
     }
     root.append(files);
     const [data, space] = await Promise.all([api(path), api(spacePath(s.projectId))]);
