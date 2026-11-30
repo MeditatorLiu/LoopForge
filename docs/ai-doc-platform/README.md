@@ -23,7 +23,7 @@
 | Word、引用、窄屏与导出 | 汇总复核点 `2228b30`。Word 能力与成功审计在 `fe0af7e`，冻结引用在 `35b280e`，390px 与键盘修正在 `0c7e6a9`，水利样例在 `8c8f687`。 | [Word 下载与渲染](word-export-acceptance.md)、[窄屏实测](viewport-acceptance.md)、[Markdown 格式对照](m2-acceptance.md#markdown-链接与行内格式对照) |
 | MySQL 升级与恢复 | `65a3edb` 记录从上游 `83e6af8` 到应用候选 `ebf29d8` 的升级、旧项目内创建报告及备份恢复演练。双审要求遇 1060 立即停。 | [升级顺序与恢复证据](database-upgrade-acceptance.md)、[管理员操作说明](operator-notes.md) |
 
-**另行复核中的只读预检**为 `0e0bcd8`。Claude 独立复核未见误判，Gemini 仍在复核。输出说明当前可见的表、列、索引和约束是否匹配；迁移执行历史、业务数据、触发器和例程均需另验。[预检 SQL](database-preflight.sql) · [结果判读](database-upgrade-acceptance.md#只读预检)
+**只读预检的双审存在分歧，修订候选待独立复验。** 在 `0e0bcd8` 上，Claude 认可按逻辑结构判定，Gemini 实测发现库默认值及报告物理列序未区分。当前修订对库默认值不符返回停止，逻辑匹配但报告列序不同则列出表名供人工核对，禁止自动重放。预检不证明迁移执行历史、业务数据、触发器或例程；MySQL 8.4 仍待单独验证。[预检 SQL](database-preflight.sql) · [结果判读与合成复验](database-upgrade-acceptance.md#只读预检)
 
 ## 部门部署前仍待验证
 

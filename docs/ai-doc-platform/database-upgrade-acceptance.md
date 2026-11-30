@@ -37,13 +37,15 @@ mysql --login-path="${LAB_LOGIN_PATH:?指定已有只读连接}" --database="${L
 
 | 返回状态 | 运维动作 |
 |---|---|
-| `UPSTREAM_READY` | 上游表结构与已验证基线匹配，报告表尚未出现。按上文完成备份恢复演练，再依序执行 050–054。 |
-| `REPORT_SCHEMA_COMPLETE` | 上游和 18 张报告表均匹配。跳过 050–054，对照迁移记录并验收应用入口。此结果只说明当前结构完整，无法据此判断历史上执行过哪些文件。 |
+| `UPSTREAM_READY` | 库默认值和上游表结构与已验证基线匹配，报告表尚未出现。按上文完成备份恢复演练，再依序执行 050–054。 |
+| `REPORT_SCHEMA_COMPLETE` | 库默认值、上游结构、18 张报告表的逻辑定义及报告列序均匹配。无需重放 050–054，对照迁移记录并验收应用入口。此结果只说明当前结构，无法据此判断历史上执行过哪些文件。 |
+| `STOP_CHECK_DB_DEFAULTS` | 查看 `db_charset` 与 `db_collation`。上游 Compose 和演练库采用 `utf8mb4 / utf8mb4_unicode_ci`；库默认值缺失或不符时，暂停升级并核对后续建表会继承的设置。预检不会修改默认值。 |
+| `REVIEW_REPORT_COLUMN_ORDER` | 报告逻辑定义完整，`column_order_differences` 列出与正序 SQL 列序不同的表。保全现场，禁止自动重放迁移。在副本核对迁移记录、按位置读写的导入导出或集成及业务入口。依赖方均按列名读写且验证通过时，可人工记录接受。列序差异本身不能确定历史，也不要求强制恢复。 |
 | `STOP_CHECK_REPORTS` | 查看 `report_differences` 列出的缺失、变更或额外表，在副本用 `SHOW CREATE TABLE` 和标准库对照，按下文处置。 |
 | `STOP_CHECK_UPSTREAM` | 确认目标库及上游版本。全新空库、未安装上游补充项或有自定义表结构的库均需单独核对。 |
-| `STOP_CHECK_VISIBILITY`、`STOP_CHECK_SERVER` 或查询报错 | 停止并核对连接、元数据可见范围及 MySQL 版本。只读账号需已有可确认的整库 SELECT 权限。仅有单表授权或工具无法确认的角色授权时，交由有适当只读连接的运维人员核对。 |
+| `STOP_CHECK_VISIBILITY`、`STOP_CHECK_SERVER` 或查询报错 | 停止并核对连接、元数据可见范围及 MySQL 版本。仅角色或单表授权不能通过可见范围检查。`partial_revokes=ON` 时仅凭全局 SELECT 也不能通过，仍须可确认的目标库直接授权。对转义库名等无法确证的授权，保留停止状态。 |
 
-参考结构取自上游 `83e6af8` 的 106 张表（含安装补充项）及 SQL 050–054。查询仅从当前库的表、列、索引、约束元数据计算 SHA-256，并核对当前账号的可见范围。签名包含类型、默认值、空值规则、字符集、生成表达式、索引唯一性和索引列顺序。物理列排列、业务数据及自增下一序号不参与比较。账号权限审计、种子数据、触发器和例程应另行核对。
+参考结构取自上游 `83e6af8` 的 106 张表（含安装补充项）及 SQL 050–054。查询从 `information_schema.schemata` 读取目标库自身的默认值，从表、列、索引和约束元数据计算逻辑签名。签名包含类型、默认值、空值规则、字符集、生成表达式、索引唯一性和索引列顺序。逻辑结构匹配后，按 `ordinal_position` 另行核对每张报告表的列序。业务数据、自增下一序号、触发器和例程均需另验。
 
 独立复核指纹时，在按上述基线和顺序准备的合成标准库中，保留 SQL 从 `WITH` 至 `reports AS (…)` 的部分，在该右括号后直接接以下查询，与文件内固定值逐项比较。查询按语句扩大聚合长度，长度不足的结果不能通过判定。
 
@@ -52,7 +54,19 @@ SELECT /*+ SET_VAR(group_concat_max_len=1048576) */ 'upstream' AS name, digest F
 UNION ALL SELECT name, digest FROM reports ORDER BY name;
 ```
 
-在缓存的 MySQL 8.0.46 镜像上使用只读账号实测，纯上游库返回可升级，050–054 完整库和已验证的应用先建表库均返回结构完整，仅执行至 051 的库返回停止。额外三次保留全部表名、列名及索引名，分别改变发布索引唯一性、交换其列顺序、改变评论来源的默认值，预检每次均指出对应表。空库及仅授权读取单表的连接也均返回停止。
+核对物理列序时，在同一标准库保留到 `report_column_order AS (…)`，接 `SELECT name, column_names FROM report_column_order ORDER BY name`；与 `expected` 的第三列逐表比较。
+
+在缓存的 MySQL 8.0.46 上，以只读账号实测，正确默认值的纯上游库返回可升级，050–054 完整库返回结构完整。106 张旧表均未变，单改库默认值为 `latin1 / latin1_swedish_ci` 或 `utf8mb4 / utf8mb4_bin` 均返回 `STOP_CHECK_DB_DEFAULTS`。实际应用先建表的库列出 7 张列序不同的表，返回 `REVIEW_REPORT_COLUMN_ORDER`。若同时改变评论来源默认值，逻辑冲突优先返回 `STOP_CHECK_REPORTS`。只执行至 051、改变索引唯一性或索引列序、额外报告表、空库和单表授权的回归也均返回停止。
+
+回放针对这两个问题的 Go 用例时，把上述合成上游备份恢复到回环 MySQL 8.0.46 的一次性库 `docreport_fixture_preflight`，库默认值须与 Compose 一致。用例只接受这个库名和回环 TCP 连接，会修改夹具库默认值、建报告表并移动一列。重新运行时另取干净的合成基线。
+
+```sh
+: "${DOC_REPORT_PREFLIGHT_MYSQL_DSN:?指定已恢复的本机合成夹具连接}"
+DOC_REPORT_PREFLIGHT_MYSQL_DSN="$DOC_REPORT_PREFLIGHT_MYSQL_DSN" \
+  go test -count=1 -v ./internal/repo -run '^TestDocReportPreflightMySQL$'
+```
+
+仓库 Compose 使用 MySQL 8.4。本轮本机没有缓存 `mysql:8.4` 标签，版本门禁仍只接受 8.0 系列，实测版本为 8.0.46。8.4 须在另一次隔离演练中核对元数据、指纹、权限与各类判定。[Compose 数据库配置](../../compose.yaml)
 
 ## 实测结果
 
