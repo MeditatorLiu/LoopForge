@@ -25,6 +25,9 @@ import (
 // independent SQLite database. No bench secrets, tokens or local deployment.
 func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, "05-doc-reports.spec.mjs") }
 func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, "06-report-ai.spec.mjs") }
+func TestDocReportLocalViewportBrowser(t *testing.T) {
+	runReportBrowser(t, "08-report-viewport.spec.mjs")
+}
 func TestDocReportLocalWordBrowser(t *testing.T) {
 	if os.Getenv("DOC_REPORT_TEST_WORD") != "1" {
 		t.Skip("set DOC_REPORT_TEST_WORD=1 to verify the local Word converter")

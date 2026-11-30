@@ -129,7 +129,10 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await expect(admin.getByText('已归档', { exact: true })).toBeVisible();
     await admin.getByRole('link', { name: project.name, exact: true }).click();
     await admin.getByText('项目经验与技能', { exact: true }).click();
-    await expect(admin.getByText('来源报告 · 受控模型写作（已归档）')).toBeVisible();
+    const origin = admin.getByText('来源报告 · 受控模型写作（已归档）');
+    await expect(origin).toBeVisible();
+    const evidenceLabel = admin.locator('small').filter({ hasText: /^依据 / });
+    expect((await origin.boundingBox()).y).toBeGreaterThan((await evidenceLabel.boundingBox()).y);
     const other = await req(owner, 'POST', space + '/reports', {
       title: '复用经验的次份报告',
       template: 'blank',

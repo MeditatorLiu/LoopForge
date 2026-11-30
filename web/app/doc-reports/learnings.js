@@ -74,7 +74,7 @@ window.docReportLearningUI = function ({
         const origin = origins.get(row.originReportId);
         if (origin) {
           const suffix = origin.state === 'archived' ? '（已归档）' : '';
-          item.append(el('small', '来源报告 · ' + origin.title + suffix));
+          item.append(el('small', '来源报告 · ' + origin.title + suffix, 'learning-origin'));
         }
         if (
           !canManage || row.projectId !== space.projectId ||

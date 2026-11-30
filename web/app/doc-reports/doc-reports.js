@@ -392,7 +392,7 @@
     if (ticket !== navigation) return;
     let selected = data.sections[0].sectionId;
     const current = () => data.sections.find((s) => s.sectionId === selected) || data.sections[0];
-    function render() {
+    function render(focusChapter = false) {
       if (ticket !== navigation) return;
       const section = current(),
         editable = data.allowedActions.includes('edit');
@@ -537,7 +537,7 @@
         const b = button(s.heading || '无标题章节', async () => {
           await save();
           selected = s.sectionId;
-          render();
+          render(document.activeElement === document.body || document.activeElement === b);
         });
         b.setAttribute('aria-current', String(s.sectionId === selected));
         outline.append(b);
@@ -747,6 +747,7 @@
         );
         main.append(details);
       }
+      if (focusChapter) outline.querySelector('button[aria-current="true"]').focus();
     }
     render();
   }

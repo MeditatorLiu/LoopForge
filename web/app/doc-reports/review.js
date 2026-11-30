@@ -404,6 +404,16 @@ window.docReportReviewUI = function ({
     s.sections.forEach((sec, i) => {
       const article = el('article');
       article.innerHTML = s.rendered[i];
+      if (s.released) {
+        for (const table of article.querySelectorAll('table')) {
+          const scroll = group('release-table-scroll');
+          scroll.tabIndex = 0;
+          scroll.setAttribute('role', 'region');
+          scroll.setAttribute('aria-label', sec.heading + '表格');
+          table.before(scroll);
+          scroll.append(table);
+        }
+      }
       const refs = (s.released ? [] : s.sources?.[sec.id] || []).map((v) => el('p', v.title + ' · ' + v.marker));
       root.append(group('panel', el('h2', sec.heading), article, ...refs));
     });

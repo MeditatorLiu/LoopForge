@@ -290,3 +290,10 @@ body.dr-page {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.release-table-scroll {
+  overflow-x: auto;
+}
+.dr-page .learning-origin {
+  display: block;
+}
