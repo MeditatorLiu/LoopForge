@@ -2,11 +2,13 @@ import { test, expect } from '@playwright/test';
 import { reportTeam } from '../lib/doc-reports.mjs';
 import { cfg } from '../lib/env.mjs';
 
-test('creator assigns the team, two writers reconcile an edit, reviewer receives rev-1', async ({
+test('report team edits, returns and confirms an immutable release from the workspace', async ({
   browser,
 }, info) => {
   test.skip(!['localhost', '127.0.0.1', '[::1]'].includes(new URL(cfg.base).hostname), 'local fixture only');
-  const { owner, writer, reviewer, projectName } = await reportTeam({ createProject: false });
+  const { owner, writer, reviewer, projectName } = await reportTeam({
+    createProject: false,
+  });
   async function open(actor) {
     const ctx = await browser.newContext({
       baseURL: cfg.base,
@@ -32,9 +34,9 @@ test('creator assigns the team, two writers reconcile an edit, reviewer receives
     const projectURL = page.url();
     await page.getByRole('button', { name: '开启报告空间' }).click();
     async function grant(actor, roles) {
-      const row = page
-        .locator('.row')
-        .filter({ has: page.getByText(actor.name, { exact: true }).and(page.locator('strong')) });
+      const row = page.locator('.row').filter({
+        has: page.getByText(actor.name, { exact: true }).and(page.locator('strong')),
+      });
       for (const role of roles)
         await row.getByRole('checkbox', { name: actor.name + ' ' + role, exact: true }).check();
       await Promise.all([
@@ -43,7 +45,10 @@ test('creator assigns the team, two writers reconcile an edit, reviewer receives
       ]);
       await expect(
         page
-          .getByRole('group', { name: roles[0] === '编写' ? '编写人' : '校审人', exact: true })
+          .getByRole('group', {
+            name: roles[0] === '编写' ? '编写人' : '校审人',
+            exact: true,
+          })
           .getByRole('checkbox', { name: new RegExp(actor.name) }),
       ).toBeVisible();
     }
@@ -90,6 +95,41 @@ test('creator assigns the team, two writers reconcile an edit, reviewer receives
     await reader.getByRole('button', { name: '摘要', exact: true }).click();
     await expect(reader.getByLabel('章节正文')).toHaveValue('**共同结论**');
     await expect(reader.getByLabel('章节正文')).not.toBeEditable();
+    await reader.getByRole('button', { name: '认领校审' }).click();
+    await expect(reader.getByLabel('章节正文')).toBeEditable();
+    await reader.getByLabel('章节正文').fill('校审后的共同结论 [[cite:m1]]');
+    await reader.getByLabel('校审意见').fill('请确认最终用词');
+    await reader.getByRole('button', { name: '退回编写' }).click();
+    await expect(reader.getByText('已退回', { exact: true })).toBeVisible();
+    await peer.reload();
+    await expect(peer.getByText('校审意见 · 请确认最终用词')).toBeVisible();
+    await peer.getByText('正式定稿', { exact: true }).click();
+    await peer.getByRole('button', { name: '确认定稿' }).click();
+    await expect(peer.getByText('请先确认已核对当前稿。')).toBeVisible();
+    await peer.getByLabel('确认按当前稿定稿', { exact: true }).check();
+    await peer.getByRole('button', { name: '确认定稿' }).click();
+    await peer.getByRole('link', { name: '查看正式版 v1' }).click();
+    await expect(peer.getByText('校审后的共同结论 [[cite:m1]]', { exact: true })).toBeVisible();
+    const [file] = await Promise.all([
+      peer.waitForEvent('download'),
+      peer.getByRole('link', { name: '下载打印版 HTML' }).click(),
+    ]);
+    expect(file.suggestedFilename()).toMatch(/-v1\.html$/);
+    await peer.screenshot({ path: info.outputPath('released-v1.png') });
+    await peer.getByRole('link', { name: '返回报告' }).click();
+    await peer.getByRole('button', { name: '开启下一版草稿' }).click();
+    await expect(peer.getByLabel('章节正文')).toBeEditable();
+    await peer.getByText('过程资料', { exact: true }).click();
+    await peer.getByLabel('选择资料文件').setInputFiles({
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('共享试验资料'),
+    });
+    await peer.getByRole('button', { name: '上传共享资料' }).click();
+    await expect(peer.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+    await reader.reload();
+    await reader.getByText('过程资料', { exact: true }).click();
+    await expect(reader.getByRole('link', { name: 'notes.txt' })).toBeVisible();
   } finally {
     await Promise.all([page, peer, reader].map((p) => p.context().close()));
   }

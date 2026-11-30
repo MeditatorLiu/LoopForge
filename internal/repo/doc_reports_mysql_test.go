@@ -29,14 +29,16 @@ func TestDocReportMySQL(t *testing.T) {
 	if err != nil || len(tables) > 0 {
 		t.Fatal("requires an empty test database", err)
 	}
-	sql, err := os.ReadFile("../../migrations/050_doc_reports.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, stmt := range strings.Split(string(sql), ";") {
-		if strings.TrimSpace(stmt) != "" {
-			if err = db.Exec(stmt).Error; err != nil {
-				t.Fatal(err)
+	for _, file := range []string{"050_doc_reports.sql", "051_doc_report_review.sql"} {
+		sql, err := os.ReadFile("../../migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stmt := range strings.Split(string(sql), ";") {
+			if strings.TrimSpace(stmt) != "" {
+				if err = db.Exec(stmt).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -59,5 +61,7 @@ func TestDocReportMySQL(t *testing.T) {
 	if !reflect.DeepEqual(before, ddl()) {
 		t.Fatal("incremental migration altered report DDL")
 	}
-	docReportConcurrency(t, newStore(db))
+	store := newStore(db)
+	docReportConcurrency(t, store)
+	docReportQuotaAndClaims(t, store)
 }

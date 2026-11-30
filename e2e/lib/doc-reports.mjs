@@ -55,5 +55,12 @@ export async function reportTeam({ createProject = true } = {}) {
     { cookie: owner.cookie, headers },
   );
   assert.equal(project.ownerId, owner.id);
-  return { owner, writer, reviewer, project, headers };
+  return {
+    owner,
+    writer,
+    reviewer,
+    outsider: await account('outsider'),
+    project,
+    headers,
+  };
 }

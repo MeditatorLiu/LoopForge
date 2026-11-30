@@ -31,17 +31,22 @@ type docReportRole struct {
 func (docReportRole) TableName() string { return "doc_report_roles" }
 
 type DocReport struct {
-	ID               string    `gorm:"size:64;primaryKey" json:"id"`
-	ProjectID        string    `gorm:"size:64;index:idx_doc_reports_project_state;index:idx_doc_reports_project_updated" json:"projectId"`
-	Title            string    `gorm:"size:300" json:"title"`
-	State            string    `gorm:"size:24;index:idx_doc_reports_project_state" json:"state"`
-	StateVersion     int       `json:"stateVersion"`
-	StructureVersion int       `json:"structureVersion"`
-	LastRevisionSeq  int       `json:"lastRevisionSeq"`
-	LatestRevisionID string    `gorm:"size:64;not null;default:''" json:"latestRevisionId"`
-	CreatedBy        int64     `json:"createdBy"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `gorm:"index:idx_doc_reports_project_updated" json:"updatedAt"`
+	ReleaseMajor        int       `gorm:"not null;default:0" json:"releaseMajor"`
+	ReleaseMinor        int       `gorm:"not null;default:0" json:"releaseMinor"`
+	LatestReleaseID     string    `gorm:"size:64;not null;default:''" json:"latestReleaseId"`
+	SeededFromReleaseID string    `gorm:"size:64;not null;default:''" json:"seededFromReleaseId"`
+	ArchivedFromState   string    `gorm:"size:24;not null;default:''" json:"archivedFromState"`
+	ID                  string    `gorm:"size:64;primaryKey" json:"id"`
+	ProjectID           string    `gorm:"size:64;index:idx_doc_reports_project_state;index:idx_doc_reports_project_updated" json:"projectId"`
+	Title               string    `gorm:"size:300" json:"title"`
+	State               string    `gorm:"size:24;index:idx_doc_reports_project_state" json:"state"`
+	StateVersion        int       `json:"stateVersion"`
+	StructureVersion    int       `json:"structureVersion"`
+	LastRevisionSeq     int       `json:"lastRevisionSeq"`
+	LatestRevisionID    string    `gorm:"size:64;not null;default:''" json:"latestRevisionId"`
+	CreatedBy           int64     `json:"createdBy"`
+	CreatedAt           time.Time `json:"createdAt"`
+	UpdatedAt           time.Time `gorm:"index:idx_doc_reports_project_updated" json:"updatedAt"`
 }
 
 func (DocReport) TableName() string { return "doc_reports" }
@@ -71,16 +76,16 @@ type DocReportSection struct {
 func (DocReportSection) TableName() string { return "doc_report_sections" }
 
 type docReportEvent struct {
-	ID          int64  `gorm:"primaryKey;index:idx_doc_report_events_project,priority:2;index:idx_doc_report_events_report,priority:2"`
-	ProjectID   string `gorm:"size:64;index:idx_doc_report_events_project,priority:1"`
-	ReportID    string `gorm:"size:64;not null;default:'';index:idx_doc_report_events_report,priority:1"`
-	ActorID     int64
-	Action      string `gorm:"size:48"`
-	FromState   string `gorm:"size:24"`
-	ToState     string `gorm:"size:24"`
-	SubjectID   string `gorm:"size:64;not null;default:''"`
-	PayloadJSON string `gorm:"type:mediumtext"`
-	CreatedAt   time.Time
+	ID          int64     `gorm:"primaryKey;index:idx_doc_report_events_project,priority:2;index:idx_doc_report_events_report,priority:2" json:"id"`
+	ProjectID   string    `gorm:"size:64;index:idx_doc_report_events_project,priority:1" json:"projectId"`
+	ReportID    string    `gorm:"size:64;not null;default:'';index:idx_doc_report_events_report,priority:1" json:"reportId"`
+	ActorID     int64     `json:"actorId"`
+	Action      string    `gorm:"size:48" json:"action"`
+	FromState   string    `gorm:"size:24" json:"fromState"`
+	ToState     string    `gorm:"size:24" json:"toState"`
+	SubjectID   string    `gorm:"size:64;not null;default:''" json:"subjectId"`
+	PayloadJSON string    `gorm:"type:mediumtext" json:"payloadJson"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 func (docReportEvent) TableName() string { return "doc_report_events" }
@@ -112,14 +117,18 @@ type docReportRevision struct {
 func (docReportRevision) TableName() string { return "doc_report_revisions" }
 
 type docReportReview struct {
-	ID          string    `gorm:"size:64;primaryKey" json:"id"`
-	ReportID    string    `gorm:"size:64;uniqueIndex:uk_doc_report_reviews_round;index:idx_doc_report_reviews_state" json:"reportId"`
-	Round       int       `gorm:"uniqueIndex:uk_doc_report_reviews_round" json:"round"`
-	RevisionID  string    `gorm:"size:64" json:"revisionId"`
-	State       string    `gorm:"size:24;index:idx_doc_report_reviews_state" json:"state"`
-	SubmittedBy int64     `json:"submittedBy"`
-	ReviewerID  int64     `json:"reviewerId"`
-	OpenedAt    time.Time `json:"openedAt"`
+	EditRevisionID string     `gorm:"size:64;not null;default:''" json:"editRevisionId"`
+	Summary        string     `gorm:"type:text" json:"summary"`
+	ClaimedAt      *time.Time `json:"claimedAt,omitempty"`
+	DecidedAt      *time.Time `json:"decidedAt,omitempty"`
+	ID             string     `gorm:"size:64;primaryKey" json:"id"`
+	ReportID       string     `gorm:"size:64;uniqueIndex:uk_doc_report_reviews_round;index:idx_doc_report_reviews_state" json:"reportId"`
+	Round          int        `gorm:"uniqueIndex:uk_doc_report_reviews_round" json:"round"`
+	RevisionID     string     `gorm:"size:64" json:"revisionId"`
+	State          string     `gorm:"size:24;index:idx_doc_report_reviews_state" json:"state"`
+	SubmittedBy    int64      `json:"submittedBy"`
+	ReviewerID     int64      `json:"reviewerId"`
+	OpenedAt       time.Time  `json:"openedAt"`
 }
 
 func (docReportReview) TableName() string { return "doc_report_reviews" }
@@ -137,11 +146,11 @@ type docReportReceipt struct {
 func (docReportReceipt) TableName() string { return "doc_report_idempotency" }
 
 func docReportModels() []any {
-	return []any{docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}}
+	return []any{docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}, docReportRelease{}, docReportComment{}, docReportMaterial{}}
 }
 func isDocReportModel(model any) bool {
 	switch model.(type) {
-	case docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt:
+	case docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt, docReportRelease, docReportComment, docReportMaterial:
 		return true
 	}
 	return false

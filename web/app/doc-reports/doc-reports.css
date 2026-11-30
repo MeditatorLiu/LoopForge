@@ -113,7 +113,7 @@ body.dr-page {
   opacity: 0.5;
   cursor: default;
 }
-.dr-page input:not([type='checkbox']),
+.dr-page input:not([type="checkbox"]),
 .dr-page select,
 .dr-page textarea {
   background: var(--hui-surface);
@@ -162,7 +162,7 @@ body.dr-page {
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
-.dr-page button[aria-current='true'] {
+.dr-page button[aria-current="true"] {
   background: var(--hui-accent-soft);
   color: var(--hui-accent);
 }
@@ -203,5 +203,31 @@ body.dr-page {
   }
   .dr-page .panel {
     padding: 14px;
+  }
+}
+.dr-page textarea.feedback {
+  width: min(100%, 36em);
+  min-height: 4em;
+}
+.dr-page details.panel > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.dr-page details.panel[open] > summary {
+  margin-bottom: 0.8rem;
+}
+
+.version-diff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.version-diff pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .version-diff {
+    grid-template-columns: 1fr;
   }
 }

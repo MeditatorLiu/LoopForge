@@ -1,0 +1,364 @@
+'use strict';
+
+window.docReportReviewUI = function ({
+  api,
+  el,
+  group,
+  button,
+  field,
+  label,
+  link,
+  code,
+  spacePath,
+  reportPath,
+  showError,
+}) {
+  function select(title, entries) {
+    const n = el('select');
+    n.setAttribute('aria-label', title);
+    for (const [value, text] of entries) {
+      const o = el('option', text);
+      o.value = value;
+      n.append(o);
+    }
+    return n;
+  }
+  function releases(space, empty) {
+    return select('正式版来源', [
+      ['', empty],
+      ...(space.releases || []).map((r) => [r.id, r.title + ' · ' + r.label]),
+    ]);
+  }
+  function panel(title, load) {
+    const box = el('details', undefined, 'panel'),
+      body = el('div');
+    box.append(el('summary', title), body);
+    box.ontoggle = async () => {
+      if (box.open) {
+        try {
+          await load(body);
+        } catch (e) {
+          showError(e);
+        }
+      }
+    };
+    return box;
+  }
+  function downloads(path, ref) {
+    const base = path + '/revisions/' + code(ref) + '/export?format=';
+    return group('row', link('下载 Markdown', base + 'md'), link('下载打印版 HTML', base + 'html'));
+  }
+  function controls(data, space, update) {
+    const allowed = data.allowedActions,
+      ui = group('row');
+    const keys = new Map();
+    function transition(op, args = {}) {
+      const payload = {
+        expectedStateVersion: data.report.stateVersion,
+        ...args,
+      };
+      const signature = op + JSON.stringify(payload);
+      if (!keys.has(signature)) keys.set(signature, crypto.randomUUID());
+      return update('POST', '/actions/' + op, {
+        ...payload,
+        idempotencyKey: keys.get(signature),
+      });
+    }
+    for (const [op, name] of [
+      ['withdraw', '撤回送审'],
+      ['claim', '认领校审'],
+      ['unclaim', '交接校审'],
+      ['revise', '继续编写'],
+    ]) {
+      if (allowed.includes(op)) ui.append(button(name, () => transition(op)));
+    }
+    if (allowed.includes('return')) {
+      const feedback = el('textarea');
+      feedback.rows = 2;
+      feedback.className = 'feedback';
+      feedback.setAttribute('aria-label', '校审意见');
+      feedback.placeholder = '校审意见';
+      ui.append(
+        feedback,
+        button('退回编写', () => transition('return', { summary: feedback.value })),
+        button('完成校审', () => transition('complete_review', { summary: feedback.value }), 'primary'),
+      );
+    }
+    if (allowed.includes('release')) {
+      const form = el('details'),
+        title = el('summary', '正式定稿');
+      const major = data.report.releaseMajor,
+        minor = data.report.releaseMinor;
+      const choices = [['major', '大版本 v' + (major + 1)]];
+      if (major > 0) choices.push(['minor', '小版本 v' + major + '.' + (minor + 1)]);
+      const bump = select('发版方式', choices),
+        ack = field('checkbox', '确认按当前稿定稿');
+      form.append(
+        title,
+        el('p', '定稿来源 ' + data.latestRevision.label + ' · 未解决评论 ' + data.openComments + ' 条'),
+        bump,
+      );
+      form.append(
+        group(
+          'row',
+          label(
+            data.report.state === 'returned'
+              ? '已核对退回意见，无需再次校审，按当前稿定稿'
+              : '已核对校审结果和剩余评论，按当前稿定稿',
+            ack,
+          ),
+          button(
+            '确认定稿',
+            () => {
+              if (!ack.checked) throw new Error('请先确认已核对当前稿。');
+              return transition('release', {
+                bump: bump.value,
+                expectedRevisionId: data.report.latestRevisionId,
+                acknowledgeOpenComments: ack.checked,
+                expectedOpenComments: data.openComments,
+              });
+            },
+            'primary',
+          ),
+        ),
+      );
+      ui.append(form);
+    }
+    if (allowed.includes('start_draft')) {
+      const source = releases(space, '本报告最新正式版');
+      ui.append(
+        source,
+        button('开启下一版草稿', () => transition('start_draft', { seedReleaseId: source.value })),
+      );
+    }
+    if (allowed.includes('archive') || allowed.includes('unarchive')) {
+      const archived = data.report.state === 'archived';
+      const box = el('details');
+      box.append(
+        el('summary', '归档管理'),
+        button(archived ? '恢复报告' : '归档报告', () => transition(archived ? 'unarchive' : 'archive')),
+      );
+      ui.append(box);
+    }
+    if (data.openRound?.summary) ui.append(el('p', '校审意见 · ' + data.openRound.summary));
+    if (data.report.latestReleaseId)
+      ui.append(
+        link(
+          '查看正式版 ' + data.releases[0].label,
+          '#/r/' + code(data.report.id) + '/v/' + code(data.releases[0].label),
+        ),
+      );
+    return ui;
+  }
+  function comments(data, path, section) {
+    async function load(body) {
+      const rows = await api(path + '/comments');
+      body.replaceChildren();
+      for (const r of rows) {
+        const item = group(
+          'panel',
+          el('small', (r.status === 'open' ? '待处理' : '已解决') + ' · #' + r.authorId),
+          el('p', r.body),
+        );
+        if (r.quote) item.append(el('blockquote', r.quote));
+        if (r.sectionId) {
+          const section = data.sections.find((s) => s.sectionId === r.sectionId);
+          if (section) item.prepend(el('strong', section.heading));
+        }
+        if (r.parentId) {
+          const parent = rows.find((c) => c.id === r.parentId);
+          if (parent) item.append(el('small', '回复 · ' + parent.body));
+        }
+        if (data.allowedActions.includes('comment')) {
+          const reply = el('details'),
+            input = el('textarea');
+          input.setAttribute('aria-label', '回复正文');
+          reply.append(
+            el('summary', '回复评论'),
+            input,
+            button('提交回复', async () => {
+              await api(path + '/comments', 'POST', {
+                body: input.value,
+                parentId: r.id,
+                sectionId: r.sectionId,
+                revisionRef: r.revisionId || 'draft',
+              });
+              await load(body);
+            }),
+          );
+          item.append(reply);
+        }
+        if (
+          data.allowedActions.includes('comment_status') &&
+          (data.caps.admin ||
+            data.caps.assignedWriter ||
+            data.caps.assignedReviewer ||
+            r.authorId === data.actorId)
+        ) {
+          item.append(
+            button(r.status === 'open' ? '标为已解决' : '重新打开', async () => {
+              await api('/api/doc-report-comments/' + code(r.id) + '/status', 'POST', {
+                status: r.status === 'open' ? 'resolved' : 'open',
+                rowVersion: r.rowVersion,
+              });
+              await load(body);
+            }),
+          );
+        }
+        body.append(item);
+      }
+      if (!rows.length) body.append(el('p', '暂无评论。'));
+      if (data.allowedActions.includes('comment')) {
+        const input = el('textarea');
+        input.className = 'feedback';
+        input.setAttribute('aria-label', '评论正文');
+        body.append(
+          input,
+          button('添加章节评论', async () => {
+            await api(path + '/comments', 'POST', {
+              body: input.value,
+              sectionId: section.sectionId,
+            });
+            await load(body);
+          }),
+        );
+      }
+    }
+    return panel('评论', load);
+  }
+  function materials(space, data) {
+    const rid = data?.report.id || '',
+      path = spacePath(space.projectId) + '/materials',
+      actions = data?.allowedActions || space.allowedActions;
+    async function load(body) {
+      const rows = await api(path + (rid ? '?reportId=' + code(rid) : ''));
+      body.replaceChildren();
+      for (const m of rows) {
+        const url = '/api/doc-report-materials/' + code(m.id);
+        const row = group(
+          'row',
+          link(m.name, url + '/content'),
+          el('small', (m.reportId ? '报告资料' : '项目资料') + ' · ' + m.size + ' 字节'),
+        );
+        if (m.textStatus === 'unsupported') row.append(el('small', '可下载原件，暂不支持提取正文'));
+        else
+          row.append(
+            link(
+              m.textStatus === 'truncated' ? '下载提取文本（截断）' : '下载提取文本',
+              url + '/content?format=text',
+            ),
+          );
+        if (actions.includes('delete_material') && (space.caps.admin || space.actorId === m.uploadedBy)) {
+          const action = el('details');
+          action.append(
+            el('summary', '移除资料'),
+            button('确认移除', async () => {
+              await api(url, 'DELETE');
+              await load(body);
+            }),
+          );
+          if (space.caps.admin && space.caps.interactive)
+            action.append(
+              button('永久清除文件内容', async () => {
+                await api(url + '?purge=1', 'DELETE');
+                await load(body);
+              }),
+            );
+          row.append(action);
+        }
+        body.append(row);
+      }
+      if (!rows.length) body.append(el('p', '暂无共享资料。'));
+      if (actions.includes('upload')) {
+        const f = field('file', '选择资料文件');
+        body.append(
+          group(
+            'row',
+            f,
+            button('上传共享资料', async () => {
+              if (!f.files.length) throw new Error('请选择文件。');
+              const form = new FormData();
+              form.set('file', f.files[0]);
+              if (rid) form.set('reportId', rid);
+              await api(path, 'POST', form);
+              await load(body);
+            }),
+          ),
+        );
+      }
+    }
+    return panel('过程资料', load);
+  }
+  function history(data, path) {
+    return panel('版本与对比', async (body) => {
+      const h = await api(path + '/revisions');
+      const refs = [
+        ['draft', '当前草稿'],
+        ...(h.releases || []).map((r) => [r.label, '正式版 ' + r.label]),
+        ...(h.revisions || []).map((r) => [
+          r.label,
+          (r.kind === 'submission' ? '送审稿 ' : '校审修订 ') + r.label,
+        ]),
+      ];
+      body.replaceChildren();
+      for (const [ref, text] of refs)
+        body.append(
+          group('row', link(text, '#/r/' + code(data.report.id) + '/v/' + code(ref)), downloads(path, ref)),
+        );
+      if (refs.length > 1) {
+        const from = select('对比起点', refs),
+          to = select('对比终点', refs),
+          out = el('div');
+        from.selectedIndex = 1;
+        body.append(
+          group(
+            'row',
+            from,
+            to,
+            button('对比版本', async () => {
+              const diff = await api(path + '/diff?from=' + code(from.value) + '&to=' + code(to.value));
+              out.replaceChildren();
+              for (const f of diff.files || []) {
+                const before = [],
+                  after = [];
+                for (const [kind, text] of f.lines) {
+                  if (kind !== 'add') before.push(text);
+                  if (kind !== 'del') after.push(text);
+                }
+                out.append(
+                  el('h3', f.assetName),
+                  group(
+                    'version-diff',
+                    group('panel', el('strong', diff.from), el('pre', before.join('\n'))),
+                    group('panel', el('strong', diff.to), el('pre', after.join('\n'))),
+                  ),
+                );
+              }
+              for (const m of diff.moved || [])
+                out.append(el('p', m.heading + ' · 第 ' + m.from + ' 节 → 第 ' + m.to + ' 节'));
+              if (!diff.files?.length && !diff.moved?.length) out.append(el('p', '两个版本的章节内容一致。'));
+            }),
+          ),
+          out,
+        );
+      }
+    });
+  }
+  async function viewer(id, ref, isCurrent, root, crumb) {
+    const path = reportPath(id),
+      s = await api(path + '/revisions/' + code(ref) + '?render=1');
+    if (!isCurrent()) return;
+    crumb.replaceChildren(link('返回报告', '#/r/' + code(id)));
+    root.replaceChildren(
+      el('h1', s.title),
+      el('p', (s.released ? '正式版本 ' : '过程版本 ') + s.label),
+      downloads(path, ref),
+    );
+    s.sections.forEach((sec, i) => {
+      const article = el('article');
+      article.innerHTML = s.rendered[i];
+      root.append(group('panel', el('h2', sec.heading), article));
+    });
+  }
+  return { controls, materials, comments, history, viewer, releases };
+};

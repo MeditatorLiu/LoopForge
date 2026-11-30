@@ -26,30 +26,44 @@ type DocReportActor struct {
 	Interactive, EmergencyAdmin bool
 }
 type DocReportRequest struct {
-	ProjectID            string                    `json:"projectId"`
-	ReportID             string                    `json:"reportId"`
-	Title                *string                   `json:"title"`
-	Template             string                    `json:"template"`
-	SeedReleaseID        string                    `json:"seedReleaseId"`
-	Writers              []int64                   `json:"writers"`
-	Reviewers            []int64                   `json:"reviewers"`
-	Roles                []string                  `json:"roles"`
-	Enabled              *bool                     `json:"enabled"`
-	Settings             *domain.DocReportSettings `json:"settings"`
-	RowVersion           int                       `json:"rowVersion"`
-	ExpectedStateVersion int                       `json:"expectedStateVersion"`
-	IdempotencyKey       string                    `json:"idempotencyKey"`
-	Note                 string                    `json:"note"`
-	BaseVersion          int                       `json:"baseVersion"`
-	BaseStructureVersion int                       `json:"baseStructureVersion"`
-	Heading              *string                   `json:"heading"`
-	Body                 *string                   `json:"body"`
-	AfterSectionID       string                    `json:"afterSectionId"`
-	Order                []string                  `json:"order"`
-	Markdown             string                    `json:"markdown"`
-	UserID               int64                     `json:"-"`
-	SectionID            string                    `json:"-"`
-	Query, State         string                    `json:"-"`
+	Summary                           string                    `json:"summary,omitempty"`
+	Bump                              string                    `json:"bump,omitempty"`
+	ExpectedRevisionID                string                    `json:"expectedRevisionId,omitempty"`
+	ExpectedOpenComments              *int64                    `json:"expectedOpenComments,omitempty"`
+	AcknowledgeOpenComments           bool                      `json:"acknowledgeOpenComments,omitempty"`
+	ParentID                          string                    `json:"parentId,omitempty"`
+	Quote                             string                    `json:"quote,omitempty"`
+	RevisionRef                       string                    `json:"revisionRef,omitempty"`
+	Status                            string                    `json:"status,omitempty"`
+	ResourceID, Ref, From, To, Format string                    `json:"-"`
+	After                             int64                     `json:"-"`
+	Limit                             int                       `json:"-"`
+	Purge                             bool                      `json:"-"`
+	Upload                            *DocReportUpload          `json:"-"`
+	ProjectID                         string                    `json:"projectId"`
+	ReportID                          string                    `json:"reportId"`
+	Title                             *string                   `json:"title"`
+	Template                          string                    `json:"template"`
+	SeedReleaseID                     string                    `json:"seedReleaseId"`
+	Writers                           []int64                   `json:"writers"`
+	Reviewers                         []int64                   `json:"reviewers"`
+	Roles                             []string                  `json:"roles"`
+	Enabled                           *bool                     `json:"enabled"`
+	Settings                          *domain.DocReportSettings `json:"settings"`
+	RowVersion                        int                       `json:"rowVersion"`
+	ExpectedStateVersion              int                       `json:"expectedStateVersion"`
+	IdempotencyKey                    string                    `json:"idempotencyKey"`
+	Note                              string                    `json:"note"`
+	BaseVersion                       int                       `json:"baseVersion"`
+	BaseStructureVersion              int                       `json:"baseStructureVersion"`
+	Heading                           *string                   `json:"heading"`
+	Body                              *string                   `json:"body"`
+	AfterSectionID                    string                    `json:"afterSectionId"`
+	Order                             []string                  `json:"order"`
+	Markdown                          string                    `json:"markdown"`
+	UserID                            int64                     `json:"-"`
+	SectionID                         string                    `json:"sectionId,omitempty"`
+	Query, State                      string                    `json:"-"`
 }
 type DocReportError struct {
 	Status  int    `json:"-"`
@@ -80,10 +94,15 @@ type reportWorkspace struct {
 	report       DocReport
 	roles        []docReportRole
 	participants []docReportParticipant
+	round        docReportReview
 }
 
 func (w *reportWorkspace) actions() []string {
-	return docreport.Actions(w.caps, w.space.Enabled, w.project.ArchivedAt != nil, w.report.State)
+	actions := docreport.Actions(w.caps, w.space.Enabled, w.project.ArchivedAt != nil, w.report.State)
+	if !w.caps.Member || w.project.ArchivedAt != nil || !w.space.Enabled {
+		return actions
+	}
+	return append(actions, w.reviewActions()...)
 }
 func (w *reportWorkspace) granted(uid int64, role string) bool {
 	if !w.project.HasMember(uid) {
@@ -135,6 +154,18 @@ func (w *reportWorkspace) loadParticipants() error {
 // then the report lock, so grants, assignments and submissions see one roster.
 func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReportActor, op string, q DocReportRequest) (any, error) {
 	projectID := q.ProjectID
+	if q.ResourceID != "" {
+		var parent struct{ ProjectID, ReportID string }
+		var model any = docReportMaterial{}
+		if op == "comment_status" {
+			model = docReportComment{}
+		}
+		if err := r.DB.WithContext(ctx).Model(model).Select("project_id, report_id").Where("id = ?", q.ResourceID).Take(&parent).Error; err != nil {
+			return nil, err
+		}
+		projectID = parent.ProjectID
+		q.ReportID = parent.ReportID
+	}
 	if q.ReportID != "" {
 		// Resolve the immutable project ID before taking locks. Use a locking
 		// read only after the project lock to avoid reversing lock order.
@@ -148,7 +179,7 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		projectID = id
 	}
 	var result any
-	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview"
+	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "upload_access"}, op)
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		w := reportWorkspace{tx: tx, actor: actor}
 		if !read {
@@ -166,7 +197,7 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			if !actor.EmergencyAdmin {
 				return gorm.ErrRecordNotFound
 			}
-			if !read || op == "preview" {
+			if !read || op == "preview" || op == "upload_access" {
 				return drError(403, "forbidden")
 			}
 		}
@@ -195,6 +226,9 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			if err = db.Where("id = ? AND project_id = ?", q.ReportID, projectID).Take(&w.report).Error; err != nil {
 				return err
 			}
+			if err = w.loadRound(); err != nil {
+				return err
+			}
 			if err = w.loadParticipants(); err != nil {
 				return err
 			}
@@ -207,8 +241,8 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			case "patch":
 				action = "rename"
 			}
-			if op == "submit" && w.caps.AssignedWriter && actor.Interactive {
-				if replay, found, e := w.replaySubmit(q); e != nil || found {
+			if isReportTransition(op) && actor.Interactive && w.transitionRole(op) {
+				if replay, found, e := w.replayAction(op, q); e != nil || found {
 					result = replay
 					return e
 				}
@@ -217,7 +251,10 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 				if action == "edit" && w.caps.AssignedWriter && w.report.State != "drafting" {
 					return drError(409, "draft_frozen")
 				}
-				if action == "submit" && w.caps.AssignedWriter && actor.Interactive {
+				if w.round.State == "claimed" && !w.claimer() && (op == "complete_review" || op == "return" || (op == "unclaim" && !w.caps.Admin)) {
+					return drError(403, "forbidden")
+				}
+				if isReportTransition(op) && w.transitionRole(op) && actor.Interactive && !(op == "claim" && w.round.SubmittedBy == actor.ID && !w.space.Settings.AllowSelfReview) {
 					if q.ExpectedStateVersion != w.report.StateVersion {
 						return drConflict("state_conflict", w.report)
 					}
@@ -232,14 +269,36 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			}
 		}
 		from := w.report.State
-		result, err = w.execute(op, q)
+		if isReportTransition(op) {
+			result, err = w.transition(op, q)
+		} else {
+			result, err = w.execute(op, q)
+		}
 		if err != nil {
 			return err
 		}
 		if !read {
 			subject := q.SectionID
+			if q.ResourceID != "" {
+				subject = q.ResourceID
+			}
+			switch v := result.(type) {
+			case *docReportMaterial:
+				subject = v.ID
+			case *docReportComment:
+				subject = v.ID
+			}
+			if op == "release" {
+				subject = w.report.LatestReleaseID
+			}
 			if op == "roles" {
 				subject = strconv.FormatInt(q.UserID, 10)
+			}
+			if op == "create" && q.SeedReleaseID != "" {
+				return w.event("create_seeded", q.SeedReleaseID, from, w.report.State)
+			}
+			if op == "start_draft" {
+				subject = w.report.SeededFromReleaseID
 			}
 			return w.event(op, subject, from, w.report.State)
 		}
@@ -250,6 +309,14 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 
 func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 	switch op {
+	case "upload_access":
+		if w.project.ArchivedAt != nil {
+			return nil, drError(409, "project_archived")
+		}
+		if !slices.Contains(w.actions(), "upload") {
+			return nil, drError(403, "forbidden")
+		}
+		return nil, nil
 	case "space":
 		return w.spaceView()
 	case "configure":
@@ -267,6 +334,9 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 		w.space.UpdatedBy = w.actor.ID
 		w.space.RowVersion++
 		if q.Settings != nil {
+			if q.Settings.MaxMaterialBytes < 0 || q.Settings.MaxMaterialBytes > MaxReportUpload || q.Settings.MaxProjectMaterialBytes < 0 {
+				return nil, drError(400, "invalid_quota")
+			}
 			w.space.Settings = *q.Settings
 		}
 		if err := w.tx.Save(&w.space).Error; err != nil {
@@ -302,8 +372,12 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 		return w.patch(q)
 	case "section", "add", "remove", "order":
 		return w.editSections(op, q)
-	case "submit":
-		return w.submit(q)
+	case "history", "snapshot", "diff", "export", "events":
+		return w.readHistory(op, q)
+	case "comments", "comment", "comment_status":
+		return w.comments(op, q)
+	case "materials", "upload", "download", "delete_material":
+		return w.materials(op, q)
 	case "get":
 		return w.detail()
 	case "preview":
@@ -325,7 +399,13 @@ func (w *reportWorkspace) spaceView() (any, error) {
 	if err := w.tx.Model(&userRow{}).Select("id, COALESCE(NULLIF(chinese_name,''),login_name) AS name").Where("id IN ?", ids).Order("id").Scan(&members).Error; err != nil {
 		return nil, err
 	}
-	return map[string]any{"projectId": w.project.ID, "name": w.project.Name, "enabled": w.space.Enabled, "settings": w.space.Settings, "rowVersion": w.space.RowVersion, "caps": w.caps, "allowedActions": w.actions(), "members": members, "roles": w.roles}, nil
+	releases := []docReportRelease{}
+	if w.space.Enabled {
+		if err := w.tx.Where("project_id = ?", w.project.ID).Order("created_at DESC,id").Find(&releases).Error; err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"actorId": w.actor.ID, "releases": releases, "projectId": w.project.ID, "name": w.project.Name, "enabled": w.space.Enabled, "settings": w.space.Settings, "rowVersion": w.space.RowVersion, "caps": w.caps, "allowedActions": w.actions(), "members": members, "roles": w.roles}, nil
 }
 
 func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
@@ -340,11 +420,11 @@ func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
 	if queue {
 		writer := w.tx.Model(&docReportParticipant{}).Select("report_id").Where("user_id = ? AND role = ?", w.actor.ID, "writer")
 		reviewer := w.tx.Model(&docReportParticipant{}).Select("report_id").Where("user_id = ? AND role = ?", w.actor.ID, "reviewer")
-		reviews := w.tx.Model(&docReportReview{}).Select("report_id").Where("state = 'open'")
+		reviews := w.tx.Model(&docReportReview{}).Select("report_id").Where("(state = 'open' OR (state = 'claimed' AND reviewer_id = ?))", w.actor.ID)
 		if !w.space.Settings.AllowSelfReview {
 			reviews = reviews.Where("submitted_by <> ?", w.actor.ID)
 		}
-		db = db.Where("((? AND state = 'drafting' AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews)
+		db = db.Where("((? AND state IN ('drafting','reviewed','returned') AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews)
 	}
 	err := db.Order("updated_at DESC, id").Find(&rows).Error
 	return rows, err
@@ -359,7 +439,7 @@ func (w *reportWorkspace) detail() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]any{"report": w.report, "caps": w.caps, "allowedActions": w.actions(), "sections": sections, "participants": w.participants}
+	data := map[string]any{"actorId": w.actor.ID, "report": w.report, "caps": w.caps, "allowedActions": w.actions(), "sections": sections, "participants": w.participants}
 	if w.report.LatestRevisionID != "" {
 		var rev docReportRevision
 		var round docReportReview
@@ -379,6 +459,19 @@ func (w *reportWorkspace) detail() (any, error) {
 		data["latestRevision"] = rev
 		data["openRound"] = round
 	}
+	var releases []docReportRelease
+	if err = w.tx.Where("report_id = ?", w.report.ID).Order("major DESC,minor DESC").Find(&releases).Error; err != nil {
+		return nil, err
+	}
+	data["releases"] = releases
+	if len(releases) > 0 {
+		data["latestRelease"] = releases[0]
+	}
+	var open int64
+	if err = w.tx.Model(&docReportComment{}).Where("report_id=? AND status=?", w.report.ID, "open").Count(&open).Error; err != nil {
+		return nil, err
+	}
+	data["openComments"] = open
 	return data, nil
 }
 func validTitle(s *string) bool {
@@ -402,7 +495,7 @@ func (w *reportWorkspace) replaceAssignments(role string, ids []int64) error {
 	return nil
 }
 func (w *reportWorkspace) create(q DocReportRequest) (any, error) {
-	if !validTitle(q.Title) || (q.Template != "" && q.Template != "standard" && q.Template != "blank") || q.SeedReleaseID != "" {
+	if !validTitle(q.Title) || (q.Template != "" && q.Template != "standard" && q.Template != "blank") {
 		return nil, drError(400, "invalid_report")
 	}
 	w.report = DocReport{ID: drID("doc"), ProjectID: w.project.ID, Title: strings.TrimSpace(*q.Title), State: "drafting", StateVersion: 1, StructureVersion: 1, CreatedBy: w.actor.ID}
@@ -421,6 +514,15 @@ func (w *reportWorkspace) create(q DocReportRequest) (any, error) {
 	headings := []string{"正文"}
 	if q.Template != "blank" {
 		headings = []string{"摘要", "分析", "结论与建议"}
+	}
+	if q.SeedReleaseID != "" {
+		if err := w.seed(q.SeedReleaseID); err != nil {
+			return nil, err
+		}
+		if err := w.tx.Save(&w.report).Error; err != nil {
+			return nil, err
+		}
+		headings = nil
 	}
 	for i, h := range headings {
 		if err := w.tx.Create(&DocReportSection{ReportID: w.report.ID, SectionID: drID("sec"), Position: i, Heading: h, Version: 1, LastEditSource: "human", UpdatedBy: w.actor.ID}).Error; err != nil {
@@ -449,6 +551,9 @@ func (w *reportWorkspace) patch(q DocReportRequest) (any, error) {
 			}
 		}
 		if q.Reviewers != nil {
+			if w.round.State == "claimed" && !slices.Contains(q.Reviewers, w.round.ReviewerID) {
+				return nil, drError(409, "unclaim_required")
+			}
 			if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
 				return nil, err
 			}

@@ -2,7 +2,10 @@ package domain
 
 // DocReportSettings controls who may review a submission inside one project.
 type DocReportSettings struct {
-	AllowSelfReview bool `json:"allowSelfReview"`
+	ReleaseRequiresReviewed bool  `json:"releaseRequiresReviewed,omitempty"`
+	MaxMaterialBytes        int64 `json:"maxMaterialBytes,omitempty"`
+	MaxProjectMaterialBytes int64 `json:"maxProjectMaterialBytes,omitempty"`
+	AllowSelfReview         bool  `json:"allowSelfReview"`
 }
 
 type DocReportCaps struct {

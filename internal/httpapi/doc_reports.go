@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentflow/internal/docreport"
 	"agentflow/internal/repo"
 
 	"github.com/gin-gonic/gin"
@@ -30,8 +31,35 @@ func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
 	report.POST("/sections", h.handle("add"))
 	report.DELETE("/sections/:sid", h.handle("remove"))
 	report.PUT("/structure", h.handle("order"))
-	report.POST("/actions/submit", h.handle("submit"))
+	for _, op := range []string{"submit", "withdraw", "claim", "unclaim", "complete_review", "return", "revise", "release", "start_draft", "archive", "unarchive"} {
+		report.POST("/actions/"+op, h.handle(op))
+	}
+	report.GET("/revisions", h.handle("history"))
+	report.GET("/revisions/:ref", h.handle("snapshot"))
+	report.GET("/revisions/:ref/export", h.handle("export"))
+	report.GET("/diff", h.handle("diff"))
+	report.GET("/events", h.handle("events"))
+	report.GET("/comments", h.handle("comments"))
+	report.POST("/comments", h.handle("comment"))
+	g.POST("/api/doc-report-comments/:resource/status", h.handle("comment_status"))
+	space.GET("/materials", h.handle("materials"))
+	space.POST("/materials", h.handle("upload"))
+	g.GET("/api/doc-report-materials/:resource/content", h.handle("download"))
+	g.DELETE("/api/doc-report-materials/:resource", h.handle("delete_material"))
 	g.POST("/api/doc-reports/preview", h.handle("preview"))
+}
+
+func reportError(c *gin.Context, err error) {
+	var problem *repo.DocReportError
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.JSON(404, gin.H{"code": "not_found", "error": "未找到报告空间或报告"})
+	case errors.As(err, &problem):
+		c.JSON(problem.Status, problem)
+	default:
+		c.Error(err)
+		c.JSON(500, gin.H{"code": "report_storage_error"})
+	}
 }
 
 func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
@@ -63,7 +91,16 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		flag, _ := strconv.ParseBool(os.Getenv("AGENTFLOW_DOC_REPORTS_ADMIN_READ"))
 		actor.EmergencyAdmin = flag && h.isPlatformAdmin(c.Request)
 		var q repo.DocReportRequest
-		if c.Request.Method != "GET" && c.Request.Method != "DELETE" {
+		if op == "upload" {
+			// A failed membership/role check should never read an attachment.
+			if _, err := h.repo.DocReportOperation(c.Request.Context(), actor, "upload_access", repo.DocReportRequest{ProjectID: c.Param("projectId")}); err != nil {
+				reportError(c, err)
+				return
+			}
+			if !readReportUpload(c, &q) {
+				return
+			}
+		} else if c.Request.Method != "GET" && c.Request.Method != "DELETE" {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 			if err := c.ShouldBindJSON(&q); err != nil {
 				c.JSON(400, gin.H{"code": "invalid_request"})
@@ -72,12 +109,30 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		}
 		if op != "preview" {
 			q.ProjectID = c.Param("projectId")
-			q.ReportID = c.Param("id")
+			if op == "materials" {
+				q.ReportID = c.Query("reportId")
+			} else if op != "upload" {
+				q.ReportID = c.Param("id")
+			}
 		} else if q.ProjectID == "" {
 			c.JSON(400, gin.H{"code": "project_required"})
 			return
 		}
-		q.SectionID = c.Param("sid")
+		if op != "comment" {
+			q.SectionID = c.Param("sid")
+		}
+		q.ResourceID = c.Param("resource")
+		q.Ref = c.Param("ref")
+		q.From = c.Query("from")
+		q.To = c.Query("to")
+		q.Format = c.Query("format")
+		q.Purge = c.Query("purge") == "1"
+		q.After, _ = strconv.ParseInt(c.Query("after"), 10, 64)
+		q.Limit, _ = strconv.Atoi(c.Query("limit"))
+		if op == "comments" {
+			q.Status = c.Query("status")
+			q.RevisionRef = c.Query("revisionRef")
+		}
 		q.Query = c.Query("q")
 		q.State = c.Query("state")
 		q.UserID, _ = strconv.ParseInt(c.Param("userId"), 10, 64)
@@ -87,16 +142,27 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		}
 		result, err := h.repo.DocReportOperation(c.Request.Context(), actor, op, q)
 		if err != nil {
-			var problem *repo.DocReportError
-			switch {
-			case errors.Is(err, gorm.ErrRecordNotFound):
-				c.JSON(404, gin.H{"code": "not_found", "error": "未找到报告空间或报告"})
-			case errors.As(err, &problem):
-				c.JSON(problem.Status, problem)
-			default:
-				c.Error(err)
-				c.JSON(500, gin.H{"code": "report_storage_error"})
+			reportError(c, err)
+			return
+		}
+		switch v := result.(type) {
+		case repo.DocReportSnapshot:
+			if c.Query("render") == "1" {
+				rendered := make([]string, len(v.Sections))
+				for i, sec := range v.Sections {
+					rendered[i] = docreport.Preview(sec.Body).HTML
+				}
+				c.JSON(200, struct {
+					repo.DocReportSnapshot
+					Rendered []string `json:"rendered"`
+				}{v, rendered})
+				return
 			}
+		case repo.DocReportDownload:
+			sendReportFile(c, v)
+			return
+		case repo.DocReportComparison:
+			c.JSON(200, reportDiff(v))
 			return
 		}
 		status := 200

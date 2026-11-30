@@ -13,6 +13,7 @@ type block struct {
 	children  []block
 }
 type Document struct {
+	citation func(string) string
 	blocks   []block
 	source   string
 	warnings []string
@@ -146,6 +147,10 @@ func (d *Document) inline(s string) string {
 				d.warnings = append(d.warnings, "仅支持 HTTP(S) 链接")
 			}
 		default:
+			if d.citation != nil {
+				out.WriteString(d.citation(esc(6)))
+				continue
+			}
 			out.WriteString("<cite>" + esc(0) + "</cite>")
 			d.warnings = append(d.warnings, "引用尚待核对")
 		}

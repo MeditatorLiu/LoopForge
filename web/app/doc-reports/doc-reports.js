@@ -5,7 +5,14 @@
   const code = encodeURIComponent;
   const spacePath = (id) => '/api/doc-report-spaces/' + code(id);
   const reportPath = (id) => '/api/doc-reports/' + code(id);
-  const stateName = { drafting: '编写中', in_review: '校审中' };
+  const stateName = {
+    drafting: '编写中',
+    in_review: '校审中',
+    reviewed: '校审完成',
+    returned: '已退回',
+    released: '已定稿',
+    archived: '已归档',
+  };
   const messages = {
     auth_required_off: '报告空间需要管理员开启登录鉴权。',
     authentication_required: '请返回工作台登录。',
@@ -19,6 +26,13 @@
     structure_conflict: '章节顺序已变化，请刷新后重试。',
     state_conflict: '报告状态已变化，请刷新后重试。',
     space_conflict: '空间设置已变化，请刷新后重试。',
+    comment_count_changed: '未解决评论数量已变化，请刷新并重新核对。',
+    acknowledgement_required: '请确认已核对退回意见和未解决评论。',
+    return_feedback_required: '请填写退回意见或在本轮留下评论。',
+    project_quota_exceeded: '项目资料容量已满。',
+    file_too_large: '文件超过单个资料限额。',
+    unclaim_required: '请先交接本轮校审，再调整认领人的分工。',
+    invalid_transition: '报告状态已变化，请刷新后重试。',
     draft_frozen: '草稿已送审。请保留本地修改。',
   };
   let flush = async () => {},
@@ -87,13 +101,26 @@
       method,
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || body instanceof FormData ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     });
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.error || data.code || '请求失败'), data);
     return data;
   }
+  const review = window.docReportReviewUI({
+    api,
+    el,
+    group,
+    button,
+    field,
+    label,
+    link,
+    code,
+    spacePath,
+    reportPath,
+    showError,
+  });
   function rolePicker(space, role, selected = []) {
     const box = el('fieldset'),
       inputs = [];
@@ -106,21 +133,30 @@
       box.append(label(m.name, input));
     }
     if (!inputs.length) box.append(el('small', '请先在空间设置中授权。'));
-    return { box, values: () => inputs.filter(([, n]) => n.checked).map(([id]) => id) };
+    return {
+      box,
+      values: () => inputs.filter(([, n]) => n.checked).map(([id]) => id),
+    };
   }
   function rolePanel(space, reload) {
     const panel = group('panel', el('h2', '空间与角色设置'));
     const self = field('checkbox', '允许提交者自审', space.settings.allowSelfReview);
+    const strict = field('checkbox', '退回后必须再次校审', space.settings.releaseRequiresReviewed);
     const save = (enabled) =>
       api(spacePath(space.projectId), 'PUT', {
         enabled,
         rowVersion: space.rowVersion,
-        settings: { allowSelfReview: self.checked },
+        settings: {
+          ...space.settings,
+          allowSelfReview: self.checked,
+          releaseRequiresReviewed: strict.checked,
+        },
       }).then(reload);
     panel.append(
       group(
         'row',
         label('允许提交者自审', self),
+        label('退回后必须再次校审', strict),
         button(space.enabled ? '保存设置' : '开启报告空间', () => save(true), 'primary'),
       ),
     );
@@ -154,7 +190,9 @@
           'row',
           el('small', '已离开项目的成员 #' + id),
           button('清除失效分工', async () => {
-            await api(spacePath(space.projectId) + '/roles/' + id, 'PUT', { roles: [] });
+            await api(spacePath(space.projectId) + '/roles/' + id, 'PUT', {
+              roles: [],
+            });
             await reload();
           }),
         ),
@@ -177,12 +215,13 @@
       o.value = v;
       template.append(o);
     }
+    const seed = review.releases(space, '从模板新建');
     const writers = rolePicker(space, 'writer'),
       reviewers = rolePicker(space, 'reviewer');
     return group(
       'panel',
       el('h2', '创建报告'),
-      group('row', title, template),
+      group('row', title, template, seed),
       writers.box,
       reviewers.box,
       button(
@@ -192,6 +231,7 @@
           const d = await api(spacePath(space.projectId) + '/reports', 'POST', {
             title: title.value,
             template: template.value,
+            seedReleaseId: seed.value,
             writers: writers.values(),
             reviewers: reviewers.values(),
           });
@@ -220,7 +260,7 @@
       );
       if (!rows.length) list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。'));
       for (const r of rows) list.append(group('row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
-      view.append(list);
+      view.append(list, review.materials(space));
     } else view.append(el('p', '报告空间尚未开启。'));
     if (space.allowedActions.includes('configure')) view.append(rolePanel(space, reload));
     if (space.allowedActions.includes('create')) view.append(createPanel(space));
@@ -344,7 +384,11 @@
         if (server) throw new Error('请先解决章节冲突。');
         if (composing) throw new Error('请先完成输入。');
         if (!dirty()) return;
-        const change = { heading: heading.value, body: body.value, baseVersion: section.version };
+        const change = {
+          heading: heading.value,
+          body: body.value,
+          baseVersion: section.version,
+        };
         status.textContent = '保存中…';
         pending = api(path + '/sections/' + code(selected), 'PUT', change)
           .then((updated) => {
@@ -398,6 +442,11 @@
         try {
           await save();
           data = await api(path + suffix, method, payload);
+          if (suffix === '/actions/release')
+            space.releases = [
+              ...data.releases,
+              ...space.releases.filter((r) => r.reportId !== data.report.id),
+            ];
           render();
         } finally {
           main.inert = false;
@@ -441,7 +490,10 @@
           [order[i], order[j]] = [order[j], order[i]];
           controls.append(
             button(t, () =>
-              structure('PUT', '/structure', { order, baseStructureVersion: data.report.structureVersion }),
+              structure('PUT', '/structure', {
+                order,
+                baseStructureVersion: data.report.structureVersion,
+              }),
             ),
           );
         }
@@ -480,9 +532,16 @@
           .map((p) => names.get(p.userId) || '已离开项目');
         top.append(el('small', name + ' · ' + team.join('、')));
       }
-      if (data.latestRevision)
+      if (data.latestRevision && data.openRound)
         top.append(
-          el('span', '送审版本 ' + data.latestRevision.label + ' · 第 ' + data.openRound.round + ' 轮'),
+          el(
+            'span',
+            (data.latestRevision.kind === 'submission' ? '送审版本 ' : '校审修订 ') +
+              data.latestRevision.label +
+              ' · 第 ' +
+              data.openRound.round +
+              ' 轮',
+          ),
         );
       if (data.allowedActions.includes('submit')) {
         const key = crypto.randomUUID();
@@ -500,7 +559,15 @@
       }
       $('crumb').replaceChildren(link(space.name, '#/p/' + code(space.projectId)));
       const editor = group('panel', heading, group('row', status), body, controls, conflict, preview);
-      main.replaceChildren(el('h1', data.report.title), top, group('bench', outline, editor));
+      main.replaceChildren(
+        el('h1', data.report.title),
+        top,
+        review.controls(data, space, updateWorkspace),
+        group('bench', outline, editor),
+        review.comments(data, path, section),
+        review.history(data, path),
+        review.materials(space, data),
+      );
       if (data.allowedActions.includes('rename')) {
         const details = el('details'),
           title = field('text', '报告标题', data.report.title);
@@ -567,8 +634,16 @@
     $('crumb').textContent = '';
     main.setAttribute('aria-busy', 'true');
     try {
-      const [, kind, id] = dest.split('/');
+      const [, kind, id, version, ref] = dest.split('/');
       if (kind === 'p' && id) await hub(decodeURIComponent(id), ticket);
+      else if (kind === 'r' && id && version === 'v' && ref)
+        await review.viewer(
+          decodeURIComponent(id),
+          decodeURIComponent(ref),
+          () => ticket === navigation,
+          main,
+          $('crumb'),
+        );
       else if (kind === 'r' && id) await workspace(decodeURIComponent(id), ticket);
       else await projects(ticket);
     } catch (e) {
