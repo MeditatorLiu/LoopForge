@@ -272,3 +272,14 @@ body.dr-page {
     grid-template-columns: minmax(140px, 0.6fr) minmax(330px, 1.55fr) minmax(380px, 1.4fr);
   }
 }
+
+.release-credits {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 12px 0;
+}
+.release-credits dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

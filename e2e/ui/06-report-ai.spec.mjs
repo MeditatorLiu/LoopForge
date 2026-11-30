@@ -77,7 +77,12 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
     await reader.getByText('AI 写作与校审', { exact: true }).click();
     await reader.getByRole('button', { name: '生成校审建议' }).click();
     await expect(reader.getByLabel('校审建议正文')).toHaveValue('合成校审意见');
+    await expect(reader.getByRole('link', { name: '校审依据 · rev-1' })).toBeVisible();
+    const selectComment = reader.getByRole('checkbox', { name: '选择校审意见 1' });
+    await expect(selectComment).not.toBeChecked();
+    await expect(reader.getByRole('button', { name: '确认创建所选评论' })).toBeDisabled();
     await reader.getByLabel('校审建议正文').fill('请补充来源说明。');
+    await selectComment.check();
     await reader.getByRole('button', { name: '确认创建所选评论' }).click();
     await expect(reader.getByRole('button', { name: '确认创建所选评论' })).toHaveCount(0);
     await reader.getByText('评论', { exact: true }).click();

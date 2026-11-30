@@ -477,13 +477,27 @@
             }
             if (['draft_frozen', 'project_archived', 'forbidden', 'not_found'].includes(e.code)) {
               frozen = true;
+              heading.readOnly = body.readOnly = true;
+              const recovery = el('textarea');
+              recovery.setAttribute('aria-label', '未保存文字');
+              recovery.readOnly = true;
+              recovery.hidden = true;
+              recovery.value = heading.value + '\n' + body.value;
               conflict.hidden = false;
               conflict.replaceChildren(
                 el('p', '草稿已冻结或权限已变化。本地修改尚未保存。'),
                 button('复制未保存文字', async () => {
-                  await navigator.clipboard.writeText(heading.value + '\n' + body.value);
-                  status.textContent = '本地文字已复制';
+                  recovery.hidden = false;
+                  recovery.focus();
+                  recovery.select();
+                  try {
+                    await navigator.clipboard.writeText(recovery.value);
+                    status.textContent = '本地文字已复制';
+                  } catch {
+                    status.textContent = '已选中未保存文字，请使用系统复制命令。';
+                  }
                 }),
+                recovery,
                 button('放弃本地修改并继续', async () => {
                   flush = async () => {};
                   hasChanges = () => false;

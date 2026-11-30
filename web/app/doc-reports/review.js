@@ -354,8 +354,22 @@ window.docReportReviewUI = function ({
     root.replaceChildren(
       el('h1', s.title),
       el('p', (s.released ? '正式版本 ' : '过程版本 ') + s.label),
-      downloads(path, ref),
     );
+    if (s.released) {
+      const credits = el('dl', undefined, 'release-credits');
+      const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'long' });
+      const time = el('time', date.format(new Date(s.createdAt)));
+      time.dateTime = s.createdAt;
+      const published = el('dd');
+      published.append(time);
+      credits.append(
+        el('dt', '编写人'), el('dd', s.writers || '未记录'),
+        el('dt', '校审人'), el('dd', s.reviewers || '未记录'),
+        el('dt', '发布时间'), published,
+      );
+      root.append(credits);
+    }
+    root.append(downloads(path, ref));
     const [data, space] = await Promise.all([api(path), api(spacePath(s.projectId))]);
     if (!isCurrent()) return;
     root.append(history(data, path));

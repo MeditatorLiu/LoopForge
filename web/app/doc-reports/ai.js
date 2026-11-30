@@ -137,6 +137,9 @@ window.docReportAIUI = function ({
       const list = el('div');
       body.append(list);
       const rows = await api(path + '/ai/suggestions');
+      const history = data.allowedActions.includes('review') || rows.some((s) => s.kind === 'review')
+        ? await api(path + '/revisions') : null;
+      const revisionLabels = new Map((history?.revisions || []).map((r) => [r.id, r.label]));
       const states = {
         queued: '已排队',
         running: '生成中',
@@ -156,6 +159,11 @@ window.docReportAIUI = function ({
         item.replaceChildren(
           el('strong', (s.kind === 'write' ? '写作建议' : '校审建议') + ' · ' + states[s.status]),
         );
+        if (s.kind === 'review' && s.revisionRef) {
+          const version = el('a', '校审依据 · ' + (revisionLabels.get(s.revisionRef) || s.revisionRef));
+          version.href = '#/r/' + code(data.report.id) + '/v/' + code(s.revisionRef);
+          item.append(version);
+        }
         if (s.error) item.append(el('p', errors[s.error] || '任务未完成。'));
         if (['running', 'queued'].includes(s.status)) {
           setTimeout(async () => {
@@ -224,7 +232,7 @@ window.docReportAIUI = function ({
         if (s.kind === 'review' && out.comments) {
           const fields = [];
           for (const c of out.comments) {
-            const check = field('checkbox', '选择校审意见', true),
+            const check = field('checkbox', '选择校审意见 ' + (fields.length + 1)),
               input = el('textarea');
             input.setAttribute('aria-label', '校审建议正文');
             input.value = c.body;
@@ -232,17 +240,21 @@ window.docReportAIUI = function ({
             item.append(label(c.quote || '章节意见', check), input);
             fields.push([check, input]);
           }
-          if (own && fields.length)
-            item.append(
-              button('确认创建所选评论', () => {
-                const indexes = fields.flatMap(([c], i) => (c.checked ? [i] : []));
-                return decide({
-                  decision: 'accept',
-                  commentIndexes: indexes,
-                  commentEdits: Object.fromEntries(indexes.map((i) => [i, fields[i][1].value])),
-                });
-              }),
-            );
+          if (own && fields.length) {
+            const publish = button('确认创建所选评论', () => {
+              const indexes = fields.flatMap(([c], i) => (c.checked ? [i] : []));
+              return decide({
+                decision: 'accept',
+                commentIndexes: indexes,
+                commentEdits: Object.fromEntries(indexes.map((i) => [i, fields[i][1].value])),
+              });
+            });
+            publish.disabled = true;
+            for (const [check] of fields) {
+              check.onchange = () => { publish.disabled = !fields.some(([c]) => c.checked); };
+            }
+            item.append(publish);
+          }
         }
         for (const source of s.sources || [])
           item.append(el('small', source.marker + ' · ' + source.title + ' '));
@@ -309,10 +321,9 @@ window.docReportAIUI = function ({
           ),
         );
       if (actions.includes('review')) {
-        const h = await api(path + '/revisions');
         const ref = select(
           '校审版本',
-          [...h.revisions, ...h.releases].map((v) => [v.id, v.label]),
+          [...history.revisions, ...history.releases].map((v) => [v.id, v.label]),
         );
         body.append(
           ref,

@@ -90,7 +90,13 @@ test('report team edits, returns and confirms an immutable release from the work
     await expect(peer.getByText(/送审版本 rev-1/)).toBeVisible();
     await page.getByLabel('章节正文').fill('未保存的本地改稿');
     await page.getByRole('link', { name: projectName }).click();
-    await expect(page.getByRole('button', { name: '复制未保存文字' })).toBeVisible();
+    await expect(page.getByLabel('章节正文')).not.toBeEditable();
+    await expect(page.getByLabel('章节标题', { exact: true })).not.toBeEditable();
+    await page.getByRole('button', { name: '复制未保存文字' }).click();
+    const recovery = page.getByLabel('未保存文字', { exact: true });
+    await expect(recovery).not.toBeEditable();
+    await expect(recovery).toHaveValue(/未保存的本地改稿$/);
+    expect(await recovery.evaluate((n) => n.value.slice(n.selectionStart, n.selectionEnd))).toBe(await recovery.inputValue());
     await page.getByRole('button', { name: '放弃本地修改并继续' }).click();
     await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     await reader.goto(projectURL);
@@ -117,6 +123,17 @@ test('report team edits, returns and confirms an immutable release from the work
     await peer.getByRole('button', { name: '确认定稿' }).click();
     await peer.getByRole('link', { name: '查看正式版 v1' }).click();
     await expect(peer.getByText('校审后的共同结论 [[cite:m1]]', { exact: true })).toBeVisible();
+    const credits = peer.locator('.release-credits');
+    await expect(credits.locator('dd').nth(0)).toContainText(writer.name);
+    await expect(credits.locator('dd').nth(1)).toContainText(reviewer.name);
+    const id = new URL(peer.url()).hash.split('/')[2];
+    const response = await peer.request.get('/api/doc-reports/' + id + '/revisions/v1');
+    expect(response.ok()).toBe(true);
+    const { writers, reviewers, createdAt: publishedAt } = await response.json();
+    await expect(credits.locator('dd').nth(0)).toHaveText(writers);
+    await expect(credits.locator('dd').nth(1)).toHaveText(reviewers);
+    await expect(credits.locator('time')).toHaveAttribute('datetime', publishedAt);
+    await expect(credits.locator('time')).toContainText(String(new Date(publishedAt).getFullYear()));
     const [file] = await Promise.all([
       peer.waitForEvent('download'),
       peer.getByRole('link', { name: '下载打印版 HTML' }).click(),
@@ -151,6 +168,9 @@ test('report team edits, returns and confirms an immutable release from the work
     await reader.reload();
     await reader.getByText('过程资料', { exact: true }).click();
     await expect(reader.getByRole('link', { name: 'notes.txt' })).toBeVisible();
+    await reader.goto(versionURL);
+    await expect(reader.locator('.release-credits time')).toHaveAttribute('datetime', publishedAt);
+    await expect(reader.locator('.release-credits dd').first()).toContainText(writer.name);
   } finally {
     await Promise.all([page, peer, reader].map((p) => p.context().close()));
   }
