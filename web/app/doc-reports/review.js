@@ -315,6 +315,21 @@ window.docReportReviewUI = function ({
     }
     return panel('过程资料', load);
   }
+  function diffSide(version, lines, change) {
+    const passage = el('pre');
+    for (const [kind, text] of lines) {
+      if (kind !== 'ctx' && kind !== change) continue;
+      if (passage.hasChildNodes()) passage.append('\n');
+      if (kind === 'ctx') {
+        passage.append(text);
+      } else {
+        const marked = el('span', undefined, 'report-diff-' + kind);
+        marked.append(el('b', kind === 'add' ? '新增' : '删除'), ' ', text);
+        passage.append(marked);
+      }
+    }
+    return group('panel', el('strong', version), passage);
+  }
   function history(data, path) {
     return panel('版本与对比', async (body) => {
       const h = await api(path + '/revisions');
@@ -345,18 +360,12 @@ window.docReportReviewUI = function ({
               const diff = await api(path + '/diff?from=' + code(from.value) + '&to=' + code(to.value));
               out.replaceChildren();
               for (const f of diff.files || []) {
-                const before = [],
-                  after = [];
-                for (const [kind, text] of f.lines) {
-                  if (kind !== 'add') before.push(text);
-                  if (kind !== 'del') after.push(text);
-                }
                 out.append(
                   el('h3', f.assetName),
                   group(
                     'version-diff',
-                    group('panel', el('strong', diff.from), el('pre', before.join('\n'))),
-                    group('panel', el('strong', diff.to), el('pre', after.join('\n'))),
+                    diffSide(diff.from, f.lines, 'del'),
+                    diffSide(diff.to, f.lines, 'add'),
                   ),
                 );
               }
@@ -442,7 +451,7 @@ window.docReportReviewUI = function ({
       root.append(group('panel', el('h2', sec.heading), article, ...refs));
     });
     if (s.released && s.references?.length) {
-      const list = el('ol');
+      const list = el('ol', undefined, 'release-references');
       for (const label of s.references) {
         const source = el('li', label);
         source.tabIndex = -1;

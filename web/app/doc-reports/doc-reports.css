@@ -233,6 +233,12 @@ body.dr-page {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.report-diff-add {
+  background: color-mix(in srgb, var(--hui-success) 16%, transparent);
+}
+.report-diff-del {
+  background: color-mix(in srgb, var(--hui-error) 16%, transparent);
+}
 @media (max-width: 720px) {
   .version-diff {
     grid-template-columns: 1fr;
@@ -293,6 +299,9 @@ body.dr-page {
 
 .release-table-scroll {
   overflow-x: auto;
+}
+.release-references {
+  overflow-wrap: anywhere;
 }
 .dr-page .learning-origin {
   display: block;

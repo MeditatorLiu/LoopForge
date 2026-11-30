@@ -117,3 +117,18 @@ DOC_REPORT_BROWSER_TEST=1 DOC_REPORT_TEST_WORD=1 DOC_REPORT_BROWSER_OUTPUT="$out
 ```
 
 在输出目录找到下载文件，用 `pandoc --sandbox --from=gfm+footnotes --to=native < v1.md` 离线查看 `Strong`、`Emph`、`Code`、`Link`、`Table` 和 `Note` 节点。对 `v1.1.md` 重复检查。候选审批与并发定稿的独立回归入口分别为 `TestDocReportLocalAIBrowser`、`TestDocReportLocalReleaseCommentsBrowser`。
+
+## 校审人对照首批签收与补测累计
+
+2026-12-01 在 `3e553ae` 用本机 Chrome 打开合成水利报告的「正式版 v1.1 → 版本与对比」，选择起点 v1、终点 v1.1。在「交叉复核」章，`/diff` 已区分上下文、删除和新增，页面却将每侧合成一段纯文本。390 px 窗口下，正式版页的长来源标识还使页面宽度达到 439 px。
+
+复验沿用上节的 Chrome 命令，加设 `DOC_REPORT_BROWSER_MYSQL_DSN=''` 以使用临时 SQLite。用例复用水利试用的采样记录、交接记录和补测交接单。数字与口径由样稿写明，界面只标示文本变化。
+
+| 浏览器操作 | 本地结果 |
+|---|---|
+| 在「交叉复核」对读两版 | 「首批签收 45 份。」在两侧均保留为普通上下文。v1 的「本版仅列首批交接。」单列为「删除」，v1.1 的「补测后累计签收 47 份。」单列为「新增」。 |
+| 切换至仅移动章节的送审稿，再比较 v1 与自身 | 前者显示「交叉复核 · 第 2 节 → 第 1 节」，没有正文差异块。后者显示「两个版本的章节内容一致。」 |
+| 在 1280 px 和 390 px 宽度阅读同一对比 | 两种宽度下页面滚动宽度均等于窗口宽度。窄屏按版本上下排列，两个文字标记可见。 |
+| 下载并重读正式版 | Chrome 下载 v1 的 Markdown、HTML、DOCX 和 v1.1 的 Markdown、HTML。完成比较及下载后逐字段重读 v1、v1.1，均与对应的冻结快照相同，含正文和哈希。 |
+
+[浏览器用例](../../e2e/ui/07-report-word.spec.mjs)会在本次输出目录生成 `release-diff-1280.png` 与 `release-diff-390.png`，供核对版本名、行标记和换行。以上为本地复验记录，本次改动待独立双审。

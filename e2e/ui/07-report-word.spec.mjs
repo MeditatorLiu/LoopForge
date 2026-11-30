@@ -56,6 +56,9 @@ test('download the frozen water report and compare its reviewed supplement', asy
     }, { timeoutMs: 8000, intervalMs: 100 });
   }
   const labels = [];
+  const firstReceipt = '首批签收 45 份。';
+  const initialScope = '本版仅列首批交接。';
+  const revisedScope = '补测后累计签收 47 份。';
   for (const [i, sec] of data.sections.entries()) {
     const result = await propose(sec.sectionId, materialIds);
     const sources = materialIds.map((id) => result.sources.find((source) => source.ref === id));
@@ -63,7 +66,8 @@ test('download the frozen water report and compare its reviewed supplement', asy
     if (!i) labels.push(...sources.map((source) => source.title + ' · ' + source.marker));
     await req(writer, 'POST', '/api/doc-report-suggestions/' + result.id + '/decide', {
       decision: 'accept', baseVersion: sec.version, placement: 'append',
-      finalText: i ? '**交叉确认' + b + '**，另见' + a : '采样计数' + a + '，交接计数' + b,
+      finalText: i ? ['**交叉确认' + b + '**，另见' + a, firstReceipt, initialScope].join('\n')
+        : '采样计数' + a + '，交接计数' + b,
     });
   }
   await act(writer, 'submit');
@@ -74,12 +78,21 @@ test('download the frozen water report and compare its reviewed supplement', asy
   expect(frozen.sections[0].body).toContain('首批共四十五份');
   expect(frozen.sections[0].body).not.toContain('累计四十七份');
   await act(writer, 'start_draft');
+  await req(writer, 'PUT', path + '/structure', {
+    baseStructureVersion: data.report.structureVersion,
+    order: [data.sections[1].sectionId, data.sections[0].sectionId],
+  });
   const supplement = await upload('补测交接单');
   await act(writer, 'submit');
+  const movedRevision = data.latestRevision.label;
   await act(reviewer, 'claim');
   await act(reviewer, 'return', { summary: '请将中游两份补测样品单列并给出累计数。' });
   await act(writer, 'revise');
-  const target = data.sections[0];
+  const target = data.sections.find(s => s.heading === '监测结论');
+  const crossCheck = data.sections.find(s => s.heading === '交叉复核');
+  await req(writer, 'PUT', path + '/sections/' + crossCheck.sectionId, {
+    baseVersion: crossCheck.version, body: crossCheck.body.replace(initialScope, revisedScope),
+  });
   const ready = await propose(target.sectionId, [supplement]);
   const source = ready.sources.find((s) => s.ref === supplement);
   expect(source.title).toBe('补测交接单.txt');
@@ -95,8 +108,8 @@ test('download the frozen water report and compare its reviewed supplement', asy
   await act(writer, 'release', { bump: 'minor', expectedRevisionId: data.latestRevision.id });
   const minor = await req(reviewer, 'GET', path + '/revisions/v1.1');
   expect(minor.label).toBe('v1.1');
-  expect(minor.sections[0].body).toContain('首批共四十五份');
-  expect(minor.sections[0].body).toContain(update);
+  expect(minor.sections[1].body).toContain('首批共四十五份');
+  expect(minor.sections[1].body).toContain(update);
   expect(minor.sources[target.sectionId].some((s) => s.ref === supplement)).toBe(true);
   expect(await req(reviewer, 'GET', path + '/revisions/v1')).toEqual(frozen);
   const exportAt = (ref) => path + '/revisions/' + ref + '/export?format=docx';
@@ -210,8 +223,49 @@ test('download the frozen water report and compare its reviewed supplement', asy
   expect(afterDownload).toHaveLength(earlierExports.length + 1);
   expect(afterDownload.at(-1).actorId).toBe(reviewer.id);
   await page.goto(cfg.base + '/app/doc-reports.html#/r/' + data.report.id + '/v/v1.1');
-  await expect(page.locator('article').first()).toContainText(update);
+  await expect(page.locator('article').nth(1)).toContainText(update);
   await expect(page.getByRole('listitem').filter({ hasText: '补测交接单.txt' })).toBeVisible();
+  const history = page.getByText('版本与对比', { exact: true });
+  await history.click();
+  const from = page.getByLabel('对比起点');
+  const to = page.getByLabel('对比终点');
+  const compare = page.getByRole('button', { name: '对比版本' });
+  await from.selectOption('v1');
+  await to.selectOption('v1.1');
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === path + '/diff');
+  await compare.click();
+  const diff = await (await response).json();
+  const lines = diff.files.find(f => f.assetName === '交叉复核').lines;
+  expect(lines).toEqual(expect.arrayContaining([['ctx', firstReceipt], ['del', initialScope], ['add', revisedScope]]));
+  const comparison = page.locator('.version-diff').filter({ hasText: firstReceipt });
+  const oldSide = comparison.locator('.panel').first();
+  const newSide = comparison.locator('.panel').last();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(oldSide).toContainText(firstReceipt);
+    await expect(newSide).toContainText(firstReceipt);
+    await expect(oldSide).not.toContainText(revisedScope);
+    await expect(newSide).not.toContainText(initialScope);
+    await expect(newSide).toContainText(revisedScope);
+    await comparison.screenshot({ path: info.outputPath('release-diff-' + width + '.png') });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await expect(oldSide.getByText('删除', { exact: true }).locator('..')).toContainText(initialScope);
+  await expect(newSide.getByText('新增', { exact: true }).locator('..')).toContainText(revisedScope);
+  await expect(comparison.locator('.report-diff-add, .report-diff-del').filter({ hasText: firstReceipt })).toHaveCount(0);
+  await expect(oldSide.getByText('v1', { exact: true })).toBeVisible();
+  await expect(newSide.getByText('v1.1', { exact: true })).toBeVisible();
+  const moved = page.getByText('交叉复核 · 第 2 节 → 第 1 节');
+  await expect(moved).toBeVisible();
+  await to.selectOption(movedRevision);
+  await compare.click();
+  await expect(page.locator('.version-diff')).toHaveCount(0);
+  await expect(moved).toBeVisible();
+  await to.selectOption('v1');
+  await compare.click();
+  await expect(page.getByText('两个版本的章节内容一致。')).toBeVisible();
+  await expect(moved).toHaveCount(0);
+  await history.click();
   for (const [format, name] of [['md', '下载 Markdown'], ['html', '下载打印版 HTML']]) {
     const pending = page.waitForEvent('download');
     await page.getByRole('link', { name }).click();
