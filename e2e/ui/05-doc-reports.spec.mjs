@@ -116,8 +116,22 @@ test('report team edits, returns and confirms an immutable release from the work
     ]);
     expect(file.suggestedFilename()).toMatch(/-v1\.html$/);
     await peer.screenshot({ path: info.outputPath('released-v1.png') });
-    await peer.getByRole('link', { name: '返回报告' }).click();
-    await peer.getByRole('button', { name: '开启下一版草稿' }).click();
+    await peer.getByText('版本与对比', { exact: true }).click();
+    await peer.getByLabel('对比起点').selectOption('rev-1');
+    await peer.getByLabel('对比终点').selectOption('v1');
+    await peer.getByRole('button', { name: '对比版本' }).click();
+    await expect(peer.locator('.version-diff').first()).toContainText('校审后的共同结论');
+    await peer.getByText('以此版本衍生新报告', { exact: true }).click();
+    await peer.getByLabel('报告标题').fill('衍生报告');
+    await peer.getByRole('checkbox', { name: '编写人 ' + writer.name, exact: true }).check();
+    await peer.getByRole('checkbox', { name: '校审人 ' + reviewer.name, exact: true }).check();
+    const versionURL = peer.url();
+    await peer.getByRole('button', { name: '创建草稿' }).click();
+    await expect(peer.getByRole('heading', { name: '衍生报告' })).toBeVisible();
+    await peer.getByRole('button', { name: '摘要', exact: true }).click();
+    await expect(peer.getByLabel('章节正文')).toHaveValue('校审后的共同结论 [[cite:m1]]');
+    await peer.goto(versionURL);
+    await peer.getByRole('button', { name: '以此版本开启下一版草稿' }).click();
     await expect(peer.getByLabel('章节正文')).toBeEditable();
     await peer.getByText('过程资料', { exact: true }).click();
     await peer.getByLabel('选择资料文件').setInputFiles({

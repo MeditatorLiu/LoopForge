@@ -113,7 +113,7 @@ body.dr-page {
   opacity: 0.5;
   cursor: default;
 }
-.dr-page input:not([type="checkbox"]),
+.dr-page input:not([type='checkbox']),
 .dr-page select,
 .dr-page textarea {
   background: var(--hui-surface);
@@ -162,7 +162,7 @@ body.dr-page {
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
-.dr-page button[aria-current="true"] {
+.dr-page button[aria-current='true'] {
   background: var(--hui-accent-soft);
   color: var(--hui-accent);
 }
@@ -229,5 +229,23 @@ body.dr-page {
 @media (max-width: 720px) {
   .version-diff {
     grid-template-columns: 1fr;
+  }
+}
+
+.dr-page .review-drawer {
+  min-width: 0;
+  grid-column: 2;
+}
+@media (min-width: 1100px) {
+  .dr-page .bench {
+    grid-template-columns: minmax(150px, 0.7fr) minmax(350px, 2fr) minmax(245px, 1fr);
+  }
+  .dr-page .review-drawer {
+    grid-column: auto;
+  }
+}
+@media (max-width: 760px) {
+  .dr-page .review-drawer {
+    grid-column: 1;
   }
 }

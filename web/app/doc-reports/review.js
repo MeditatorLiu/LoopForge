@@ -12,6 +12,7 @@ window.docReportReviewUI = function ({
   spacePath,
   reportPath,
   showError,
+  createPanel,
 }) {
   function select(title, entries) {
     const n = el('select');
@@ -354,6 +355,30 @@ window.docReportReviewUI = function ({
       el('p', (s.released ? '正式版本 ' : '过程版本 ') + s.label),
       downloads(path, ref),
     );
+    const [data, space] = await Promise.all([api(path), api(spacePath(s.projectId))]);
+    if (!isCurrent()) return;
+    root.append(history(data, path));
+    if (s.released) {
+      const source = data.releases.find((r) => r.label === s.label);
+      if (source && data.allowedActions.includes('start_draft')) {
+        const key = crypto.randomUUID();
+        root.append(
+          button('以此版本开启下一版草稿', async () => {
+            await api(path + '/actions/start_draft', 'POST', {
+              seedReleaseId: source.id,
+              expectedStateVersion: data.report.stateVersion,
+              idempotencyKey: key,
+            });
+            location.hash = '#/r/' + code(id);
+          }),
+        );
+      }
+      if (source && space.allowedActions.includes('create')) {
+        const form = el('details');
+        form.append(el('summary', '以此版本衍生新报告'), createPanel(space, source.id));
+        root.append(form);
+      }
+    }
     s.sections.forEach((sec, i) => {
       const article = el('article');
       article.innerHTML = s.rendered[i];

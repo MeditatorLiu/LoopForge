@@ -120,6 +120,7 @@
     spacePath,
     reportPath,
     showError,
+    createPanel,
   });
   function rolePicker(space, role, selected = []) {
     const box = el('fieldset'),
@@ -201,7 +202,7 @@
     panel.append(button('停用报告空间', () => save(false)));
     return panel;
   }
-  function createPanel(space) {
+  function createPanel(space, source = '') {
     const title = field('text', '报告标题');
     title.placeholder = '报告标题';
     title.maxLength = 300;
@@ -216,6 +217,7 @@
       template.append(o);
     }
     const seed = review.releases(space, '从模板新建');
+    seed.value = source;
     const writers = rolePicker(space, 'writer'),
       reviewers = rolePicker(space, 'reviewer');
     return group(
@@ -563,10 +565,17 @@
         el('h1', data.report.title),
         top,
         review.controls(data, space, updateWorkspace),
-        group('bench', outline, editor),
-        review.comments(data, path, section),
-        review.history(data, path),
-        review.materials(space, data),
+        group(
+          'bench',
+          outline,
+          editor,
+          group(
+            'review-drawer',
+            review.comments(data, path, section),
+            review.history(data, path),
+            review.materials(space, data),
+          ),
+        ),
       );
       if (data.allowedActions.includes('rename')) {
         const details = el('details'),
