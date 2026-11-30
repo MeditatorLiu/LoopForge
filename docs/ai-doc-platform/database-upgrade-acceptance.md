@@ -4,13 +4,10 @@
 
 ## 推荐顺序与验收点
 
-1. 在旧版停止写入后确认数据库名、版本、字符集和备份位置。旧应用、定时任务及其他连接在备份和 DDL 期间均应保持停写。可用下列只读查询区分起点。已有报告表的站点需先核对迁移记录和列、索引定义。
+1. 在旧版停止写入后确认数据库名、版本、字符集和备份位置。旧应用、定时任务及其他连接在备份和 DDL 期间均应保持停写。升级现有库时，先运行本页的只读预检，按返回状态选择后续步骤。
 
    ```sql
    SELECT DATABASE(), VERSION(), @@character_set_database, @@collation_database;
-   SELECT table_name FROM information_schema.tables
-   WHERE table_schema = DATABASE() AND LEFT(table_name, 10) = 'doc_report'
-   ORDER BY table_name;
    ```
 
 2. 保留升级前的整库备份，并恢复到另一个新建的同字符集、同排序规则的隔离库，使用原版本读回旧项目、名册及非报告数据。本次使用 InnoDB、`mysqldump --single-transaction --hex-blob --order-by-primary --complete-insert --set-gtid-purged=OFF --no-tablespaces`，备份包含表结构、数据及生成列定义。
@@ -28,6 +25,34 @@
    ```
 
 4. 首次启动新版，再重启一次，核对 18 张报告表的建表语句。旧账号登录后读取原项目和事项；由原项目所有者开启报告空间、分工、创建草稿，再由原成员读回同一报告。
+
+## 只读预检
+
+在仓库根目录运行下列命令。使用既有的只读连接，核对输出的 `db_name` 与目标库一致，再读取 `verdict`。MySQL 客户端成功退出只表示查询完成。[查看预检 SQL](database-preflight.sql)
+
+```sh
+mysql --login-path="${LAB_LOGIN_PATH:?指定已有只读连接}" --database="${LAB_DB:?指定待核对库}" \
+  --batch < docs/ai-doc-platform/database-preflight.sql
+```
+
+| 返回状态 | 运维动作 |
+|---|---|
+| `UPSTREAM_READY` | 上游表结构与已验证基线匹配，报告表尚未出现。按上文完成备份恢复演练，再依序执行 050–054。 |
+| `REPORT_SCHEMA_COMPLETE` | 上游和 18 张报告表均匹配。跳过 050–054，对照迁移记录并验收应用入口。此结果只说明当前结构完整，无法据此判断历史上执行过哪些文件。 |
+| `STOP_CHECK_REPORTS` | 查看 `report_differences` 列出的缺失、变更或额外表，在副本用 `SHOW CREATE TABLE` 和标准库对照，按下文处置。 |
+| `STOP_CHECK_UPSTREAM` | 确认目标库及上游版本。全新空库、未安装上游补充项或有自定义表结构的库均需单独核对。 |
+| `STOP_CHECK_VISIBILITY`、`STOP_CHECK_SERVER` 或查询报错 | 停止并核对连接、元数据可见范围及 MySQL 版本。只读账号需已有可确认的整库 SELECT 权限。仅有单表授权或工具无法确认的角色授权时，交由有适当只读连接的运维人员核对。 |
+
+参考结构取自上游 `83e6af8` 的 106 张表（含安装补充项）及 SQL 050–054。查询仅从当前库的表、列、索引、约束元数据计算 SHA-256，并核对当前账号的可见范围。签名包含类型、默认值、空值规则、字符集、生成表达式、索引唯一性和索引列顺序。物理列排列、业务数据及自增下一序号不参与比较。账号权限审计、种子数据、触发器和例程应另行核对。
+
+独立复核指纹时，在按上述基线和顺序准备的合成标准库中，保留 SQL 从 `WITH` 至 `reports AS (…)` 的部分，在该右括号后直接接以下查询，与文件内固定值逐项比较。查询按语句扩大聚合长度，长度不足的结果不能通过判定。
+
+```sql
+SELECT /*+ SET_VAR(group_concat_max_len=1048576) */ 'upstream' AS name, digest FROM upstream
+UNION ALL SELECT name, digest FROM reports ORDER BY name;
+```
+
+在缓存的 MySQL 8.0.46 镜像上使用只读账号实测，纯上游库返回可升级，050–054 完整库和已验证的应用先建表库均返回结构完整，仅执行至 051 的库返回停止。额外三次保留全部表名、列名及索引名，分别改变发布索引唯一性、交换其列顺序、改变评论来源的默认值，预检每次均指出对应表。空库及仅授权读取单表的连接也均返回停止。
 
 ## 实测结果
 
