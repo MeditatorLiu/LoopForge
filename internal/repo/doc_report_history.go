@@ -11,7 +11,13 @@ import (
 	"gorm.io/gorm"
 )
 
+type reportContent struct {
+	Sections []domain.DocReportSectionContent `json:"sections"`
+	Sources  map[string][]docreport.Source    `json:"sources,omitempty"`
+}
+
 type DocReportSnapshot struct {
+	Sources    map[string][]docreport.Source    `json:"sources,omitempty"`
 	ProjectID  string                           `json:"projectId"`
 	Title      string                           `json:"title"`
 	Label      string                           `json:"label"`
@@ -73,7 +79,8 @@ func (w *reportWorkspace) snapshot(ref string) (DocReportSnapshot, error) {
 			s.Sections = append(s.Sections, domain.DocReportSectionContent{ID: r.SectionID, Heading: r.Heading, Body: r.Body})
 		}
 		s.CreatedAt = w.report.UpdatedAt
-		return s, nil
+		s.Sources, err = w.citationSources(s.Sections)
+		return s, err
 	}
 	db := w.tx.Where("report_id = ?", w.report.ID)
 	if strings.HasPrefix(ref, "rev") {
@@ -104,8 +111,9 @@ func (w *reportWorkspace) snapshot(ref string) (DocReportSnapshot, error) {
 		s.Writers = r.Writers
 		s.Reviewers = r.Reviewers
 	}
-	var err error
-	s.Sections, err = w.blobSections(s.Hash)
+	content, err := w.blobContent(s.Hash)
+	s.Sections = content.Sections
+	s.Sources = content.Sources
 	return s, err
 }
 
@@ -157,6 +165,12 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 	if err = w.event("export", s.Label, "", ""); err != nil {
 		return nil, err
 	}
-	data, mime := docreport.Export(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format)
+	labels := map[string]string{}
+	for _, sec := range s.Sections {
+		for _, source := range s.Sources[sec.ID] {
+			labels[source.Marker] = source.Title
+		}
+	}
+	data, mime := docreport.ExportWithSources(s.Title, s.Label, s.CreatedAt, s.Writers, s.Reviewers, s.Released, s.Sections, q.Format, labels)
 	return DocReportDownload{Name: w.report.ID + "-" + s.Label + "." + q.Format, Mime: mime, Data: []byte(data)}, nil
 }

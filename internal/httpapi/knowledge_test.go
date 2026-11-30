@@ -48,8 +48,8 @@ func (f *fakeKB) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		result = map[string]any{"protocolVersion": "2024-11-05"}
 	case "tools/list":
 		result = map[string]any{"tools": []map[string]any{
-			{"name": "kb_search", "description": "kb_search", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
-			{"name": "kb_fetch", "description": "kb_fetch", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
+			{"name": "kb_search", "description": "kb_search", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]string{"type": "string"}}}, "annotations": map[string]any{"readOnlyHint": true}},
+			{"name": "kb_fetch", "description": "kb_fetch", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"path": map[string]string{"type": "string"}, "source": map[string]string{"type": "string"}}}, "annotations": map[string]any{"readOnlyHint": true}},
 			{"name": "kb_list_sources", "description": "kb_list_sources", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
 			{"name": "kb_write_document", "description": "kb_write_document", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": true}},
 		}}

@@ -2,6 +2,9 @@ package domain
 
 // DocReportSettings controls who may review a submission inside one project.
 type DocReportSettings struct {
+	AIEnabled               *bool `json:"aiEnabled,omitempty"`
+	AllowSharedKnowledge    bool  `json:"allowSharedKnowledge,omitempty"`
+	AIDailyTokenLimit       int64 `json:"aiDailyTokenLimit,omitempty"`
 	ReleaseRequiresReviewed bool  `json:"releaseRequiresReviewed,omitempty"`
 	MaxMaterialBytes        int64 `json:"maxMaterialBytes,omitempty"`
 	MaxProjectMaterialBytes int64 `json:"maxProjectMaterialBytes,omitempty"`

@@ -54,6 +54,15 @@ func exportMarkdown(body string, cite func(string) string) string {
 }
 
 func Export(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string) (string, string) {
+	return ExportWithSources(title, label, at, writers, reviewers, official, sections, format, nil)
+}
+func ExportWithSources(title, label string, at time.Time, writers, reviewers string, official bool, sections []domain.DocReportSectionContent, format string, labels map[string]string) (string, string) {
+	sourceLabel := func(id string) string {
+		if v := strings.Join(strings.Fields(labels[id]), " "); v != "" {
+			return v + " · " + id
+		}
+		return id
+	}
 	var out strings.Builder
 	var sources []string
 	indices := map[string]int{}
@@ -84,7 +93,7 @@ func Export(title, label string, at time.Time, writers, reviewers string, offici
 		if len(sources) > 0 {
 			out.WriteString("<h2>参考来源</h2><ol>")
 			for i, id := range sources {
-				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(id))
+				fmt.Fprintf(&out, `<li id="source-%d">%s</li>`, i+1, html.EscapeString(sourceLabel(id)))
 			}
 			out.WriteString("</ol>")
 		}
@@ -101,7 +110,7 @@ func Export(title, label string, at time.Time, writers, reviewers string, offici
 	if len(sources) > 0 {
 		out.WriteString("\n## 参考来源\n\n")
 		for i, id := range sources {
-			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, id)
+			fmt.Fprintf(&out, "[^%d]: %s\n", i+1, strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;").Replace(sourceLabel(id)))
 		}
 	}
 	return out.String(), "text/markdown; charset=utf-8"

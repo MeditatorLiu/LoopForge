@@ -43,6 +43,18 @@
     text_unsupported: '此文件暂不支持提取正文，可下载原件。',
     invalid_comment: '请填写有效的评论正文。',
     invalid_transition: '报告状态已变化，请刷新后重试。',
+    invalid_ai_request: '请核对写作方式、资料和输入长度。',
+    ai_busy: '生成任务已满，请稍后再试。',
+    ai_daily_limit_exceeded: '项目今日模型额度已用完。',
+    ai_credentials_required: '请在个人配置中选择可用模型或绑定执行机器。',
+    ai_engine_restricted: '此模型需要使用本人的执行机器。',
+    invalid_ai_model: '所选模型不可用。',
+    runner_unavailable: '所选执行机器不可用。',
+    select_comments: '请至少选择一条校审意见。',
+    binding_conflict: '授权范围已变化，请刷新后重新核对。',
+    invalid_binding: '请检查知识连接器及来源范围。',
+    shared_knowledge_disabled: '共享知识需要管理员开启并批准指定来源。',
+    suggestion_decided: '建议状态已变化，请刷新。',
     draft_frozen: '草稿已送审。请保留本地修改。',
   };
   let flush = async () => {},
@@ -133,6 +145,18 @@
     showError,
     createPanel,
   });
+  const ai = window.docReportAIUI({
+    api,
+    el,
+    group,
+    button,
+    field,
+    label,
+    code,
+    spacePath,
+    reportPath,
+    showError,
+  });
   function rolePicker(space, role, selected = []) {
     const box = el('fieldset'),
       inputs = [];
@@ -154,12 +178,16 @@
     const panel = group('panel', el('h2', '空间与角色设置'));
     const self = field('checkbox', '允许提交者自审', space.settings.allowSelfReview);
     const strict = field('checkbox', '退回后必须再次校审', space.settings.releaseRequiresReviewed);
+    const aiEnabled = field('checkbox', '启用 AI 建议', space.settings.aiEnabled !== false);
+    const shared = field('checkbox', '允许按来源共享知识库', space.settings.allowSharedKnowledge);
     const save = (enabled) =>
       api(spacePath(space.projectId), 'PUT', {
         enabled,
         rowVersion: space.rowVersion,
         settings: {
           ...space.settings,
+          aiEnabled: aiEnabled.checked,
+          allowSharedKnowledge: shared.checked,
           allowSelfReview: self.checked,
           releaseRequiresReviewed: strict.checked,
         },
@@ -167,6 +195,8 @@
     panel.append(
       group(
         'row',
+        label('启用 AI 建议', aiEnabled),
+        label('允许按来源共享知识库', shared),
         label('允许提交者自审', self),
         label('退回后必须再次校审', strict),
         button(space.enabled ? '保存设置' : '开启报告空间', () => save(true), 'primary'),
@@ -273,7 +303,7 @@
       );
       if (!rows.length) list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。'));
       for (const r of rows) list.append(group('row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
-      view.append(list, review.materials(space));
+      view.append(list, review.materials(space), ai.knowledge(space));
     } else view.append(el('p', '报告空间尚未开启。'));
     if (space.allowedActions.includes('configure')) view.append(rolePanel(space, reload));
     if (space.allowedActions.includes('create')) view.append(createPanel(space));
@@ -503,15 +533,17 @@
           ),
         );
       async function showPreview() {
-        const result = await api('/api/doc-reports/preview', 'POST', {
-          projectId: space.projectId,
-          reportId: id,
-          markdown: body.value,
-        });
+        const result = !editable
+          ? await api(path + '/sections/' + code(selected) + '/preview')
+          : await api('/api/doc-reports/preview', 'POST', {
+              projectId: space.projectId,
+              reportId: id,
+              markdown: body.value,
+            });
         const article = el('article');
         article.innerHTML = result.html;
         preview.replaceChildren(el('h2', heading.value), article, ...result.lint.map((v) => el('small', v)));
-        preview.hidden = false;
+        preview.hidden = !editable && !body.hidden;
       }
       const controls = group('row');
       if (editable) controls.append(button('预览', showPreview));
@@ -608,7 +640,14 @@
       $('crumb').replaceChildren(link(space.name, '#/p/' + code(space.projectId)));
       const editor = group('panel', heading, group('row', status), body, controls, conflict, preview);
       main.replaceChildren(
-        el('h1', data.report.title),
+        el(
+          'h1',
+          data.report.state === 'released'
+            ? data.latestRelease.title
+            : data.report.state === 'in_review' && !editable
+              ? data.latestRevision.title || '历史送审稿（原始标题未记录）'
+              : data.report.title,
+        ),
         top,
         review.controls(data, space, updateWorkspace),
         group(
@@ -617,6 +656,11 @@
           editor,
           group(
             'review-drawer',
+            ai.suggestions(data, space, section, save, async () => {
+              data = await api(path);
+              render();
+            }),
+            ai.knowledge(space, data),
             review.comments(data, path, section),
             review.history(data, path),
             review.materials(space, data),

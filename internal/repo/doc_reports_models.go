@@ -147,11 +147,11 @@ type docReportReceipt struct {
 func (docReportReceipt) TableName() string { return "doc_report_idempotency" }
 
 func docReportModels() []any {
-	return []any{docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}, docReportRelease{}, docReportComment{}, docReportMaterial{}}
+	return []any{docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}, docReportRelease{}, docReportComment{}, docReportMaterial{}, DocReportBinding{}, DocReportSuggestion{}, docReportCitation{}}
 }
 func isDocReportModel(model any) bool {
 	switch model.(type) {
-	case docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt, docReportRelease, docReportComment, docReportMaterial:
+	case docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt, docReportRelease, docReportComment, docReportMaterial, DocReportBinding, DocReportSuggestion, docReportCitation:
 		return true
 	}
 	return false

@@ -219,27 +219,30 @@ func (w *reportWorkspace) release(q DocReportRequest) error {
 	return nil
 }
 func (w *reportWorkspace) blobSections(hash string) ([]domain.DocReportSectionContent, error) {
+	content, err := w.blobContent(hash)
+	return content.Sections, err
+}
+func (w *reportWorkspace) blobContent(hash string) (reportContent, error) {
+	var content reportContent
 	var blob docReportBlob
 	if err := w.tx.Where("hash=?", hash).Take(&blob).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, drError(500, "integrity_error")
+			return content, drError(500, "integrity_error")
 		}
-		return nil, err
+		return content, err
 	}
-	var content struct {
-		Sections []domain.DocReportSectionContent
-	}
+
 	if digest(blob.Content) != hash || json.Unmarshal([]byte(blob.Content), &content) != nil || len(content.Sections) == 0 {
-		return nil, drError(500, "integrity_error")
+		return content, drError(500, "integrity_error")
 	}
-	return content.Sections, nil
+	return content, nil
 }
 func (w *reportWorkspace) seed(id string) error {
 	var release docReportRelease
 	if err := w.tx.Where("id=? AND project_id=?", id, w.project.ID).Take(&release).Error; err != nil {
 		return err
 	}
-	source, err := w.blobSections(release.ContentHash)
+	source, err := w.blobContent(release.ContentHash)
 	if err != nil {
 		return err
 	}
@@ -254,11 +257,14 @@ func (w *reportWorkspace) seed(id string) error {
 	if err = w.tx.Where("report_id=?", w.report.ID).Delete(&DocReportSection{}).Error; err != nil {
 		return err
 	}
+	if err = w.tx.Where("report_id=?", w.report.ID).Delete(&docReportCitation{}).Error; err != nil {
+		return err
+	}
 	editSource := "seeded"
 	if w.report.LatestReleaseID != "" {
 		editSource = "reset"
 	}
-	for i, s := range source {
+	for i, s := range source.Sections {
 		sid, version := s.ID, versions[s.ID]+1
 		// An absent ID on a continuing report may have outstanding old requests.
 		if version == 1 && w.report.LatestReleaseID != "" {
@@ -267,6 +273,11 @@ func (w *reportWorkspace) seed(id string) error {
 		row := DocReportSection{ReportID: w.report.ID, SectionID: sid, Position: i, Heading: s.Heading, Body: s.Body, Version: version, UpdatedBy: w.actor.ID, LastEditSource: editSource}
 		if err = w.tx.Create(&row).Error; err != nil {
 			return err
+		}
+		for _, ref := range source.Sources[s.ID] {
+			if err = w.putCitation(sid, ref); err != nil {
+				return err
+			}
 		}
 	}
 	w.report.SeededFromReleaseID = id

@@ -382,7 +382,8 @@ window.docReportReviewUI = function ({
     s.sections.forEach((sec, i) => {
       const article = el('article');
       article.innerHTML = s.rendered[i];
-      root.append(group('panel', el('h2', sec.heading), article));
+      const refs = (s.sources?.[sec.id] || []).map((v) => el('p', v.title + ' · ' + v.marker));
+      root.append(group('panel', el('h2', sec.heading), article, ...refs));
     });
   }
   return { controls, materials, comments, history, viewer, releases };

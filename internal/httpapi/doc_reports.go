@@ -14,7 +14,11 @@ import (
 	"gorm.io/gorm"
 )
 
-type docReportsHandlers struct{ *deps }
+type docReportsHandlers struct {
+	*deps
+	assistant *assistantHandlers
+	jobs      reportJobSlots
+}
 
 func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
 	space := g.Group("/api/doc-report-spaces/:projectId")
@@ -34,6 +38,16 @@ func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
 	for _, op := range []string{"submit", "withdraw", "claim", "unclaim", "complete_review", "return", "revise", "release", "start_draft", "archive", "unarchive"} {
 		report.POST("/actions/"+op, h.handle(op))
 	}
+	report.POST("/ai/write", h.handle("write"))
+	report.POST("/ai/review", h.handle("review"))
+	report.GET("/sections/:sid/preview", h.handle("section_preview"))
+	report.GET("/ai/suggestions", h.handle("suggestions"))
+	g.GET("/api/doc-report-suggestions/:resource", h.handle("suggestion"))
+	g.POST("/api/doc-report-suggestions/:resource/decide", h.handle("decide"))
+	space.GET("/knowledge", h.handle("knowledge"))
+	space.POST("/knowledge", h.handle("bind"))
+	g.POST("/api/doc-report-knowledge/:resource/approve", h.handle("approve_binding"))
+	g.DELETE("/api/doc-report-knowledge/:resource", h.handle("revoke_binding"))
 	report.GET("/revisions", h.handle("history"))
 	report.GET("/revisions/:ref", h.handle("snapshot"))
 	report.GET("/revisions/:ref/export", h.handle("export"))
@@ -109,16 +123,16 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		}
 		if op != "preview" {
 			q.ProjectID = c.Param("projectId")
-			if op == "materials" {
+			if op == "materials" || op == "knowledge" {
 				q.ReportID = c.Query("reportId")
-			} else if op != "upload" {
+			} else if op != "upload" && op != "bind" {
 				q.ReportID = c.Param("id")
 			}
 		} else if q.ProjectID == "" {
 			c.JSON(400, gin.H{"code": "project_required"})
 			return
 		}
-		if op != "comment" {
+		if op != "comment" && op != "write" {
 			q.SectionID = c.Param("sid")
 		}
 		q.ResourceID = c.Param("resource")
@@ -129,7 +143,7 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 		q.Purge = c.Query("purge") == "1"
 		q.After, _ = strconv.ParseInt(c.Query("after"), 10, 64)
 		q.Limit, _ = strconv.Atoi(c.Query("limit"))
-		if op == "comments" {
+		if op == "comments" || op == "suggestions" {
 			q.Status = c.Query("status")
 			q.RevisionRef = c.Query("revisionRef")
 		}
@@ -140,10 +154,22 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 			q.BaseVersion, _ = strconv.Atoi(c.Query("baseVersion"))
 			q.BaseStructureVersion, _ = strconv.Atoi(c.Query("baseStructureVersion"))
 		}
+		if op == "write" || op == "review" {
+			h.launchReportAI(c, stored, actor, op, q)
+			return
+		}
 		result, err := h.repo.DocReportOperation(c.Request.Context(), actor, op, q)
 		if err != nil {
 			reportError(c, err)
 			return
+		}
+		switch rows := result.(type) {
+		case *repo.DocReportSuggestion:
+			h.markReportCitations(c, rows)
+		case []repo.DocReportSuggestion:
+			for i := range rows {
+				h.markReportCitations(c, &rows[i])
+			}
 		}
 		switch v := result.(type) {
 		case repo.DocReportSnapshot:

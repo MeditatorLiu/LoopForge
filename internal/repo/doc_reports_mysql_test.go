@@ -29,7 +29,7 @@ func TestDocReportMySQL(t *testing.T) {
 	if err != nil || len(tables) > 0 {
 		t.Fatal("requires an empty test database", err)
 	}
-	for _, file := range []string{"050_doc_reports.sql", "051_doc_report_review.sql", "052_doc_report_revision_title.sql"} {
+	for _, file := range []string{"050_doc_reports.sql", "051_doc_report_review.sql", "052_doc_report_revision_title.sql", "053_doc_report_ai.sql"} {
 		sql, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

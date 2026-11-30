@@ -69,9 +69,7 @@ func (w *reportWorkspace) freeze(kind, reviewID, note, originalHash string) (*do
 	if err != nil {
 		return nil, err
 	}
-	snapshot := struct {
-		Sections []domain.DocReportSectionContent `json:"sections"`
-	}{}
+	var snapshot reportContent
 	nonempty := false
 	for _, s := range sections {
 		if strings.TrimSpace(s.Heading) == "" {
@@ -82,6 +80,10 @@ func (w *reportWorkspace) freeze(kind, reviewID, note, originalHash string) (*do
 	}
 	if !nonempty {
 		return nil, drError(409, "empty_submission")
+	}
+	snapshot.Sources, err = w.citationSources(snapshot.Sections)
+	if err != nil {
+		return nil, err
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {

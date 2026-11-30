@@ -36,6 +36,16 @@ test('report team drafts, reviews, returns, releases and starts a new report', a
   );
   const path = '/api/doc-reports/' + created.report.id;
   assert.equal((await req(writer, 'GET', space + '/reports')).length, 1);
+  const requestAI = {
+    mode: 'draft',
+    sectionId: created.sections[0].sectionId,
+    model: 'codex:synthetic-account-model',
+  };
+  await req(outsider, 'POST', path + '/ai/write', requestAI, 404);
+  assert.equal(
+    (await req(writer, 'POST', path + '/ai/write', requestAI, 422)).code,
+    'ai_credentials_required',
+  );
   await req(owner, 'PATCH', path, {
     title: '协作报告',
     expectedStateVersion: 1,

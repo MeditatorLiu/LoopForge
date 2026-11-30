@@ -25,6 +25,9 @@ func (w *reportWorkspace) editSections(op string, q DocReportRequest) (any, erro
 		}
 		if q.Body != nil {
 			section.Body = *q.Body
+			if err := w.pruneCitations(section.SectionID, section.Body); err != nil {
+				return nil, err
+			}
 		}
 		section.Version++
 		section.UpdatedBy = w.actor.ID
@@ -83,6 +86,9 @@ func (w *reportWorkspace) editSections(op string, q DocReportRequest) (any, erro
 			return nil, drError(409, "last_section")
 		}
 		if err := w.tx.Where("report_id = ? AND section_id = ?", w.report.ID, q.SectionID).Delete(&DocReportSection{}).Error; err != nil {
+			return nil, err
+		}
+		if err := w.pruneCitations(q.SectionID, ""); err != nil {
 			return nil, err
 		}
 		order = slices.Delete(order, i, i+1)

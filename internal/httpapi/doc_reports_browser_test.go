@@ -2,27 +2,65 @@ package httpapi
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"agentflow/internal/engine"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 	"agentflow/internal/tracker"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 // Run the real platform router on an ephemeral loopback port, with an
 // independent SQLite database. No bench secrets, tokens or local deployment.
-func TestDocReportLocalBrowser(t *testing.T) {
+func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, false) }
+func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, true) }
+func runReportBrowser(t *testing.T, ai bool) {
 	if os.Getenv("DOC_REPORT_BROWSER_TEST") != "1" {
 		t.Skip("set DOC_REPORT_BROWSER_TEST=1 to run local API and browser checks")
 	}
-	s, err := repo.OpenTest()
+	if ai {
+		setDocReportAIForTest(t, syntheticReportAI)
+		t.Setenv("DOC_REPORT_SYNTHETIC_AI", "1")
+		upstream := httptest.NewServer(&fakeKB{})
+		defer upstream.Close()
+		t.Setenv("DOC_REPORT_FIXTURE_KB_ENDPOINT", upstream.URL+"/mcp")
+	}
+	var s *repo.Store
+	var err error
+	if dsn := os.Getenv("DOC_REPORT_BROWSER_MYSQL_DSN"); ai && dsn != "" {
+		cfg, e := mysql.ParseDSN(dsn)
+		if e != nil {
+			t.Fatal(e)
+		}
+		host, _, e := net.SplitHostPort(cfg.Addr)
+		if e != nil || host != "127.0.0.1" || !strings.HasPrefix(cfg.DBName, "docreport_fixture_") {
+			t.Fatal("requires a disposable loopback docreport_fixture_ database")
+		}
+		probe, e := sql.Open("mysql", dsn)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var tables int
+		e = probe.QueryRow("SELECT COUNT(*) FROM information_schema.TABLES WHERE table_schema=DATABASE()").Scan(&tables)
+		probe.Close()
+		if e != nil || tables != 0 {
+			t.Fatal("requires empty database", e)
+		}
+		s, err = repo.Open(dsn)
+	} else {
+		s, err = repo.OpenTest()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +92,9 @@ func TestDocReportLocalBrowser(t *testing.T) {
 		}
 		t.Logf("%s", out)
 	}
-	run("--test", "api/76-doc-reports.test.mjs")
+	if !ai {
+		run("--test", "api/76-doc-reports.test.mjs")
+	}
 	// This scenario provisions its own identities; no suite-level user or token.
 	config := filepath.Join(t.TempDir(), "report.config.cjs")
 	outDir := os.Getenv("DOC_REPORT_BROWSER_OUTPUT")
@@ -71,5 +111,9 @@ func TestDocReportLocalBrowser(t *testing.T) {
 	if err = os.WriteFile(config, []byte(conf), 0600); err != nil {
 		t.Fatal(err)
 	}
-	run("node_modules/@playwright/test/cli.js", "test", "--config", config, "05-doc-reports.spec.mjs")
+	spec := "05-doc-reports.spec.mjs"
+	if ai {
+		spec = "06-report-ai.spec.mjs"
+	}
+	run("node_modules/@playwright/test/cli.js", "test", "--config", config, spec)
 }

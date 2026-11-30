@@ -26,6 +26,8 @@ type DocReportActor struct {
 	Interactive, EmergencyAdmin bool
 }
 type DocReportRequest struct {
+	DocReportAIFields
+	completedJob                      *DocReportJob
 	Summary                           string                    `json:"summary,omitempty"`
 	Bump                              string                    `json:"bump,omitempty"`
 	ExpectedRevisionID                string                    `json:"expectedRevisionId,omitempty"`
@@ -102,7 +104,8 @@ func (w *reportWorkspace) actions() []string {
 	if !w.caps.Member || w.project.ArchivedAt != nil || !w.space.Enabled {
 		return actions
 	}
-	return append(actions, w.reviewActions()...)
+	actions = append(actions, w.reviewActions()...)
+	return append(actions, w.aiActions(actions)...)
 }
 func (w *reportWorkspace) granted(uid int64, role string) bool {
 	if !w.project.HasMember(uid) {
@@ -157,6 +160,12 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 	if q.ResourceID != "" {
 		var parent struct{ ProjectID, ReportID string }
 		var model any = docReportMaterial{}
+		if slices.Contains([]string{"suggestion", "decide"}, op) {
+			model = DocReportSuggestion{}
+		}
+		if op == "approve_binding" || op == "revoke_binding" {
+			model = DocReportBinding{}
+		}
 		if op == "comment_status" {
 			model = docReportComment{}
 		}
@@ -179,10 +188,10 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		projectID = id
 	}
 	var result any
-	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "upload_access"}, op)
+	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources"}, op)
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		w := reportWorkspace{tx: tx, actor: actor}
-		if !read {
+		if !read || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" {
 			if err := r.projects.lockProjectInTx(tx, projectID); err != nil {
 				return err
 			}
@@ -238,6 +247,8 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			switch op {
 			case "section", "add", "remove", "order":
 				action = "edit"
+			case "publish_ai":
+				action = q.completedJob.Suggestion.Kind
 			case "patch":
 				action = "rename"
 			}
@@ -283,6 +294,10 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 				subject = q.ResourceID
 			}
 			switch v := result.(type) {
+			case *DocReportJob:
+				subject = v.Suggestion.ID
+			case *DocReportBinding:
+				subject = v.ID
 			case *docReportMaterial:
 				subject = v.ID
 			case *docReportComment:
@@ -309,6 +324,26 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 
 func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 	switch op {
+	case "publish_ai":
+		return q.completedJob, w.publishAI(q.completedJob)
+	case "ai_resources":
+		if !slices.Contains(w.actions(), q.Mode) {
+			return nil, drError(403, "forbidden")
+		}
+		if !q.UseKnowledge {
+			return []DocReportBinding{}, nil
+		}
+		return w.bindings(true)
+	case "write", "review", "suggestion", "suggestions", "decide":
+		return w.ai(op, q)
+	case "knowledge", "bind", "approve_binding", "revoke_binding":
+		return w.knowledge(op, q)
+	case "section_preview":
+		var section DocReportSection
+		if err := w.tx.Where("report_id=? AND section_id=?", w.report.ID, q.SectionID).Take(&section).Error; err != nil {
+			return nil, err
+		}
+		return docreport.Preview(section.Body), nil
 	case "upload_access":
 		if w.project.ArchivedAt != nil {
 			return nil, drError(409, "project_archived")
@@ -334,7 +369,7 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 		w.space.UpdatedBy = w.actor.ID
 		w.space.RowVersion++
 		if q.Settings != nil {
-			if q.Settings.MaxMaterialBytes < 0 || q.Settings.MaxMaterialBytes > MaxReportUpload || q.Settings.MaxProjectMaterialBytes < 0 {
+			if q.Settings.MaxMaterialBytes < 0 || q.Settings.MaxMaterialBytes > MaxReportUpload || q.Settings.AIDailyTokenLimit < 0 || q.Settings.MaxProjectMaterialBytes < 0 {
 				return nil, drError(400, "invalid_quota")
 			}
 			w.space.Settings = *q.Settings
@@ -424,7 +459,8 @@ func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
 		if !w.space.Settings.AllowSelfReview {
 			reviews = reviews.Where("submitted_by <> ?", w.actor.ID)
 		}
-		db = db.Where("((? AND state IN ('drafting','reviewed','returned') AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews)
+		pending := w.tx.Model(&DocReportSuggestion{}).Select("report_id").Where("requested_by=? AND (status='pending' OR (status IN ? AND expires_at>?))", w.actor.ID, []string{"running", "queued"}, time.Now().UTC())
+		db = db.Where("((? AND state IN ('drafting','reviewed','returned') AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)) OR (state<>'archived' AND id IN (?) AND ((? AND id IN (?)) OR (? AND id IN (?)))))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews, pending, w.caps.Writer, writer, w.caps.Reviewer, reviewer)
 	}
 	err := db.Order("updated_at DESC, id").Find(&rows).Error
 	return rows, err

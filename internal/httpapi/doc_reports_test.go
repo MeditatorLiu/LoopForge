@@ -126,10 +126,24 @@ func TestDocReportACLMatrix(t *testing.T) {
 		if err = json.Unmarshal(buf, &m); err != nil || m.ID == "" {
 			t.Fatal(err)
 		}
+		suggestion := repo.DocReportSuggestion{ID: "suggest-fixture", ReportID: id, ProjectID: p.ID, RequestedBy: users["writer"].ID, Status: "pending", Kind: "write", ExpiresAt: time.Now().UTC().Add(time.Minute)}
+		binding := repo.DocReportBinding{ID: "binding-fixture", ReportID: id, ProjectID: p.ID, OwnerUserID: users["writer"].ID, Sharing: "project", Mode: "allowlist", Status: "pending_approval", RowVersion: 1}
+		if err := st.DB.Create(&suggestion).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := st.DB.Create(&binding).Error; err != nil {
+			t.Fatal(err)
+		}
 		// Every registered report route receives a request for an existing
 		// resource in this synthetic project from a signed-in non-member.
 		for _, route := range g.Routes() {
 			resource := m.ID
+			if strings.Contains(route.Path, "/doc-report-suggestions/") {
+				resource = suggestion.ID
+			}
+			if strings.Contains(route.Path, "/doc-report-knowledge/") {
+				resource = binding.ID
+			}
 			if strings.Contains(route.Path, "/doc-report-comments/") {
 				resource = comment["id"].(string)
 			}

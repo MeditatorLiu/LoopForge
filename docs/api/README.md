@@ -2,6 +2,7 @@
 
 本文档以 `internal/httpapi/server.go`、`dispatch.go`、`schedule.go` 的当前实现为准。接口按领域拆分：
 
+- [协作报告](doc-reports.md)包括分工、校审、定稿、项目资料与 AI 建议。
 - [协作与需求](collaboration.md)：项目、仓库、Issue、评论、澄清和任务
 - [能力注册表](registry.md)：Agent、规则、Skill、MCP、执行器、环境与沙箱配置
 - [资产进化](evolution.md)：问题诊断、候选回放、项目内灰度、版本与回滚

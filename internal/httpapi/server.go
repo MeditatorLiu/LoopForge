@@ -344,6 +344,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 			bg.scheduler = d.schedule
 		}
 	}
+	api.docReports.assistant = asst
 	api.runs.assistant = asst
 	api.runners.assistant = asst
 	api.schedule.assistant = asst

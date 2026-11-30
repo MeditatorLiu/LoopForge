@@ -25,6 +25,7 @@ type docReportRelease struct {
 func (docReportRelease) TableName() string { return "doc_report_releases" }
 
 type docReportComment struct {
+	Source     string     `gorm:"size:24;not null;default:human" json:"source"`
 	ID         string     `gorm:"size:64;primaryKey" json:"id"`
 	ReportID   string     `gorm:"size:64;index:idx_doc_report_comments_report_status" json:"reportId"`
 	ProjectID  string     `gorm:"size:64" json:"projectId"`

@@ -60,7 +60,7 @@ func (w *reportWorkspace) comments(op string, q DocReportRequest) (any, error) {
 			}
 		}
 		row := docReportComment{ID: drID("comment"), ProjectID: w.project.ID, ReportID: w.report.ID, RevisionID: ref, SectionID: q.SectionID, ParentID: q.ParentID, Body: strings.TrimSpace(*q.Body), Quote: q.Quote, AuthorID: w.actor.ID, Status: "open", RowVersion: 1}
-		if w.report.State == "in_review" && w.claimer() {
+		if w.report.State == "in_review" && w.claimer() && (ref == "" || ref == w.round.RevisionID || ref == w.round.EditRevisionID) {
 			row.ReviewID = w.round.ID
 		}
 		return &row, w.tx.Create(&row).Error
