@@ -396,6 +396,18 @@ test("material scope, purge confirmation, sharing approval and source allowlist"
   await click("上传共享资料");
   expect(writes.at(-1).body.get("reportId")).toBe("r");
   v.unmount();
+  v = view(
+    <Materials
+      data={data}
+      space={{ ...space, caps: { ...space.caps, interactive: false } }}
+    />,
+  );
+  const item = (await screen.findByText(material.name)).closest(".dr-card");
+  item.querySelector("details").open = true;
+  expect(
+    within(item).queryByRole("button", { name: "永久清除文件内容" }),
+  ).toBeNull();
+  v.unmount();
   view(<Knowledge data={data} space={space} />);
   await screen.findByText("kb");
   await click("批准共享");
@@ -589,6 +601,7 @@ test("mount and unmount canonical deep links", async () => {
   await screen.findByRole("heading", { name: "我的项目" });
   await act(async () => instance.applyRoute("#/reports/unknown"));
   expect(screen.getByRole("alert")).toHaveTextContent("找不到此页面");
+  await screen.findByRole("heading", { name: "我的项目" });
   await act(() => instance.dispose());
   host.remove();
 });

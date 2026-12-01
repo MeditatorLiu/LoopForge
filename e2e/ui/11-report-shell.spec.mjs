@@ -2,6 +2,10 @@ import { test, expect } from "@playwright/test";
 import { reportTeam } from "../lib/doc-reports.mjs";
 import { api, browserSession } from "../lib/api.mjs";
 import { cfg } from "../lib/env.mjs";
+let sharedTeam;
+test.beforeAll(async () => {
+  sharedTeam = await preparedReport();
+});
 test("report space uses the workbench shell at both widths", async ({
   page,
 }, info) => {
@@ -50,7 +54,7 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   page,
   browser,
 }, info) => {
-  const f = await preparedReport(),
+  const f = sharedTeam,
     { owner, writer, reviewer, data, req, path, project } = f;
   const section = data.sections[0];
   await req(writer, "PUT", path + "/sections/" + section.sectionId, {
@@ -100,7 +104,11 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   await checkHTTP(page);
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (message) => {
-    if (message.type() === "error" && /content security policy/i.test(message.text())) errors.push(message.text());
+    if (
+      message.type() === "error" &&
+      /content security policy/i.test(message.text())
+    )
+      errors.push(message.text());
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -156,7 +164,9 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   ).toBeVisible();
   await expect(page.locator("#reportsView h1")).toHaveText("Reports");
   await expect(page.locator("#pageTitle")).toHaveText("Reports");
-  await expect(page.locator("#railDocReportsEntry")).toHaveAccessibleName("Reports");
+  await expect(page.locator("#railDocReportsEntry")).toHaveAccessibleName(
+    "Reports",
+  );
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(
@@ -191,4 +201,85 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   await guest.locator("#uppLogoutBtn").click();
   await expect(guest).toHaveURL(/\/login.html$/);
   await guest.close();
+});
+
+test("keyboard navigation keeps the editor selection and the shell preserves user material names", async ({
+  page,
+}) => {
+  const draft = await sharedTeam.req(
+    sharedTeam.owner,
+    "POST",
+    sharedTeam.space + "/reports",
+    {
+      title: "键盘编校记录",
+      template: "standard",
+      writers: [sharedTeam.writer.id],
+      reviewers: [sharedTeam.reviewer.id],
+    },
+  );
+  const f = {
+    ...sharedTeam,
+    data: draft,
+    path: "/api/doc-reports/" + draft.report.id,
+  };
+  const origin = await login(page, f.writer, true);
+  await page.goto(origin + "/#/reports/unknown");
+  const host = page.locator("#reportsHost");
+  await expect(host.getByRole("alert")).toHaveText("找不到此页面");
+  // Start from the current keyboard focus and traverse the same controls a reader can reach.
+  async function tabTo(target, backwards = false) {
+    await target.waitFor({ state: "visible" });
+    for (let i = 0; i < 100; i++) {
+      if (await target.evaluate((node) => node === document.activeElement))
+        return;
+      await page.keyboard.press(backwards ? "Shift+Tab" : "Tab");
+    }
+    await expect(target).toBeFocused();
+  }
+  async function follow(target) {
+    await tabTo(target);
+    await page.keyboard.press("Enter");
+  }
+  await follow(host.getByRole("link", { name: f.project.name, exact: true }));
+  await follow(
+    host.getByRole("link", { name: f.data.report.title, exact: true }),
+  );
+  await follow(host.getByRole("link", { name: "分析", exact: true }));
+  const text = host.getByLabel("章节正文", { exact: true });
+  await tabTo(text);
+  await page.keyboard.insertText("首批签收45份。");
+  await page.keyboard.press("ArrowLeft");
+  const cursor = await text.evaluate((node) => node.selectionStart);
+  const experience = host.getByRole("tab", { name: "经验", exact: true });
+  const materials = host.getByRole("tab", { name: "资料", exact: true });
+  await tabTo(materials);
+  await page.keyboard.press("End");
+  await expect(experience).toBeFocused();
+  await tabTo(text, true);
+  expect(await text.evaluate((node) => node.selectionStart)).toBe(cursor);
+  await page.keyboard.insertText("（合成）");
+  await page.keyboard.press("Control+s");
+  await expect
+    .poll(async () => (await f.req(f.writer, "GET", f.path)).sections[1].body)
+    .toBe("首批签收45份（合成）。");
+  await tabTo(experience);
+  await page.keyboard.press("Home");
+  await expect(materials).toBeFocused();
+  await host.getByLabel("选择资料文件").setInputFiles({
+    name: "需求",
+    mimeType: "text/plain",
+    buffer: Buffer.from("合成资料"),
+  });
+  await host.getByRole("button", { name: "上传共享资料" }).click();
+  await expect(
+    host.getByRole("link", { name: "需求", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => localStorage.setItem("loopforge.lang", "en"));
+  await page.reload();
+  await expect(
+    host.getByRole("heading", { name: "Materials", exact: true }),
+  ).toBeVisible();
+  await expect(
+    host.getByRole("link", { name: "需求", exact: true }),
+  ).toBeVisible();
 });

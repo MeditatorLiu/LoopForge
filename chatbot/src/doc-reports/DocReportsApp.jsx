@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { parseRoute, base } from "./route";
+import { parseRoute } from "./route";
 import { setUser } from "./http";
 import { VersionPage } from "./Versions";
 import { Workspace } from "./Workspace";
@@ -19,7 +19,7 @@ export function mountReports(host, ctx) {
         {!route ? (
           <>
             <p role="alert">{ctx.t("找不到此页面", "Page not found")}</p>
-            <a href={base}>{ctx.t("报告空间", "Report spaces")}</a>
+            <Home />
           </>
         ) : route.page === "version" ? (
           <VersionPage key={route.id + ":" + route.ref} route={route} />
