@@ -1,3 +1,4 @@
+import { choose } from '../lib/harness-select.mjs';
 import { test, expect } from '@playwright/test';
 import { reportTeam } from '../lib/doc-reports.mjs';
 import { cfg } from '../lib/env.mjs';
@@ -8,7 +9,7 @@ async function reportJourney(browser, info, network) {
   const { owner, writer, reviewer, projectName } = await reportTeam({
     createProject: false,
   });
-  const browserURL = new URL(cfg.base);
+  const browserURL = new URL(process.env.DOC_REPORT_BROWSER_HTTPS_ORIGIN || cfg.base);
   if (network) browserURL.hostname = 'loopforge-doc-report.test';
   async function open(actor) {
     const ctx = await browser.newContext({
@@ -17,6 +18,7 @@ async function reportJourney(browser, info, network) {
       viewport: { width: 1280, height: 900 },
     });
     const [name, value] = actor.cookie.split(';')[0].split('=');
+    await ctx.addInitScript(()=>localStorage.setItem('agentflow.theme.v3','system'));
     await ctx.addCookies([{ name, value, url: browserURL.origin }]);
     return ctx.newPage();
   }
@@ -49,34 +51,28 @@ async function reportJourney(browser, info, network) {
     await page.getByRole('button', { name: '创建项目', exact: true }).click();
     await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     const projectURL = page.url();
-    expect(new URL(projectURL).hash).toMatch(/^#\/p\/doc-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
+    expect(new URL(projectURL).hash).toMatch(/^#\/reports\/p\/doc-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\/settings$/i);
     await page.getByRole('button', { name: '开启报告空间' }).click();
     if (network) {
-      await expect(page.getByRole('heading', { name: '项目报告' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '成员分工' })).toBeVisible();
       await page.screenshot({ path: info.outputPath('project-hub-desktop.png') });
     }
     async function grant(actor, roles) {
-      const row = page.locator('.row').filter({
+      const row = page.locator('.dr-row').filter({
         has: page.getByText(actor.name, { exact: true }).and(page.locator('strong')),
       });
       for (const role of roles)
         await row.getByRole('checkbox', { name: actor.name + ' ' + role, exact: true }).check();
       await Promise.all([
         page.waitForResponse((r) => r.url().endsWith('/roles/' + actor.id) && r.ok()),
-        row.getByRole('button', { name: '保存分工' }).click(),
+        page.getByRole('button', { name: '保存分工' }).click(),
       ]);
-      await expect(
-        page
-          .getByRole('group', {
-            name: roles[0] === '编写' ? '编写人' : '校审人',
-            exact: true,
-          })
-          .getByRole('checkbox', { name: new RegExp(actor.name) }),
-      ).toBeVisible();
+      await expect(row.getByText('已保存')).toBeVisible();
     }
     await grant(owner, ['编写']);
     await grant(writer, ['编写', '校审']);
     await grant(reviewer, ['校审']);
+    await page.getByRole('tab',{name:'报告',exact:true}).click();
     await page.getByLabel('报告标题').fill('协作报告');
     for (const [role, actors] of [
       ['编写人', [owner, writer]],
@@ -88,30 +84,33 @@ async function reportJourney(browser, info, network) {
     }
     await page.getByRole('button', { name: '创建草稿' }).click();
     await expect(page.getByRole('heading', { name: '协作报告' })).toBeVisible();
+    await page.getByText('章节操作',{exact:true}).click();
     await page.getByRole('button', { name: '下移' }).click();
-    await expect(page.locator('.outline button').first()).toHaveText('分析');
+    await expect(page.locator('#reportsHost nav a').first()).toHaveText('分析');
     await peer.goto(page.url());
-    await peer.getByRole('button', { name: '摘要', exact: true }).click();
+    await peer.getByRole('link', { name: '摘要', exact: true }).click();
+    await page.getByRole('link',{name:'摘要',exact:true}).click();
+    await page.getByText('章节操作',{exact:true}).click();
     await page.getByLabel('章节正文').fill('摘要第一稿');
-    await page.getByRole('button', { name: '保存草稿' }).click();
+    await page.getByRole('button', { name: '立即保存' }).click();
     await peer.getByLabel('章节正文').fill('**共同结论**');
-    await peer.getByRole('button', { name: '保存草稿' }).click();
-    await expect(peer.getByText('章节已有其他修改')).toBeVisible();
+    await peer.getByText('章节操作',{exact:true}).click();
+    await peer.getByRole('button', { name: '立即保存' }).click();
+    await expect(peer.getByRole('heading',{name:'章节已有其他修改'})).toBeVisible();
     await expect(peer.locator('pre').filter({ hasText: '摘要第一稿' })).toBeVisible();
     await peer.getByRole('button', { name: '保存合并后的修改' }).click();
+    await peer.locator('#confirmOkBtn').click();
     await peer.getByRole('button', { name: '预览', exact: true }).click();
     await expect(peer.locator('article strong')).toHaveText('共同结论');
-    await expect(peer.locator('body')).toHaveCSS('background-color', 'rgb(250, 250, 251)');
     await peer.screenshot({ path: info.outputPath('report-light.png') });
-    await peer.getByRole('button', { name: '切换明暗主题' }).click();
-    await expect(peer.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(peer.locator('body')).toHaveCSS('background-color', 'rgb(17, 17, 20)');
-    await expect(peer.getByLabel('章节正文')).toHaveCSS('background-color', 'rgb(20, 20, 23)');
+    await peer.emulateMedia({colorScheme:'dark'});
+    await expect(peer.locator('html')).toHaveAttribute('data-theme','dark');
     await peer.screenshot({ path: info.outputPath('report-dark.png') });
     await peer.getByRole('button', { name: '送审', exact: true }).click();
     await expect(peer.getByText(/送审版本 rev-1/)).toBeVisible();
     await page.getByLabel('章节正文').fill('未保存的本地改稿');
     await page.getByRole('link', { name: projectName }).click();
+    await page.getByRole('button',{name:'留在此页'}).click();
     await expect(page.getByLabel('章节正文')).not.toBeEditable();
     await expect(page.getByLabel('章节标题', { exact: true })).not.toBeEditable();
     await page.getByRole('button', { name: '复制未保存文字' }).click();
@@ -119,13 +118,14 @@ async function reportJourney(browser, info, network) {
     await expect(recovery).not.toBeEditable();
     await expect(recovery).toHaveValue(/未保存的本地改稿$/);
     expect(await recovery.evaluate((n) => n.value.slice(n.selectionStart, n.selectionEnd))).toBe(await recovery.inputValue());
-    await page.getByRole('button', { name: '放弃本地修改并继续' }).click();
+    await page.getByRole('link',{name:projectName}).click();
+    await page.getByRole('button',{name:'放弃并离开'}).click();
     await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     await reader.goto(projectURL);
-    await reader.getByRole('button', { name: '待我处理' }).click();
+    await reader.getByRole('tab', { name: '待我处理' }).click();
     await reader.getByRole('link', { name: '协作报告' }).click();
     await expect(reader.getByText(/送审版本 rev-1/)).toBeVisible();
-    await reader.getByRole('button', { name: '摘要', exact: true }).click();
+    await reader.getByRole('link', { name: '摘要', exact: true }).click();
     await expect(reader.locator('article strong')).toHaveText('共同结论');
     await reader.getByRole('button', { name: '查看原文' }).click();
     await expect(reader.getByLabel('章节正文')).toHaveValue('**共同结论**');
@@ -139,16 +139,15 @@ async function reportJourney(browser, info, network) {
     await peer.reload();
     await expect(peer.getByText('校审意见 · 请确认最终用词')).toBeVisible();
     await peer.getByText('正式定稿', { exact: true }).click();
-    await peer.getByRole('button', { name: '确认定稿' }).click();
-    await expect(peer.getByText('请先确认已核对当前稿。')).toBeVisible();
+    await expect(peer.getByRole('button',{name:'确认定稿'})).toBeDisabled();
     await peer.getByLabel('确认按当前稿定稿', { exact: true }).check();
     await peer.getByRole('button', { name: '确认定稿' }).click();
     await peer.getByRole('link', { name: '查看正式版 v1' }).click();
     await expect(peer.getByText('校审后的共同结论 〔未核实来源 · m1〕', { exact: true })).toBeVisible();
-    const credits = peer.locator('.release-credits');
+    const credits = peer.locator('#reportsHost dl');
     await expect(credits.locator('dd').nth(0)).toContainText(writer.name);
     await expect(credits.locator('dd').nth(1)).toContainText(reviewer.name);
-    const id = new URL(peer.url()).hash.split('/')[2];
+    const id = new URL(peer.url()).hash.split('/')[3];
     // Use Chromium's request path; Playwright's Node API client does not
     // inherit Chromium's synthetic hostname mapping.
     const { writers, reviewers, createdAt: publishedAt } = await peer.evaluate(async (id) => {
@@ -167,10 +166,10 @@ async function reportJourney(browser, info, network) {
     expect(file.suggestedFilename()).toMatch(/-v1\.html$/);
     await peer.screenshot({ path: info.outputPath('released-v1.png') });
     await peer.getByText('版本与对比', { exact: true }).click();
-    await peer.getByLabel('对比起点').selectOption('rev-1');
-    await peer.getByLabel('对比终点').selectOption('v1');
+    await choose(peer, '对比起点', '送审稿 rev-1');
+    await choose(peer, '对比终点', '正式版 v1');
     await peer.getByRole('button', { name: '对比版本' }).click();
-    await expect(peer.locator('.version-diff').first()).toContainText('校审后的共同结论');
+    await expect(peer.locator('.dr-diff').first()).toContainText('校审后的共同结论');
     await peer.getByText('以此版本衍生新报告', { exact: true }).click();
     await peer.getByLabel('报告标题').fill('衍生报告');
     await peer.getByRole('checkbox', { name: '编写人 ' + writer.name, exact: true }).check();
@@ -178,12 +177,12 @@ async function reportJourney(browser, info, network) {
     const versionURL = peer.url();
     await peer.getByRole('button', { name: '创建草稿' }).click();
     await expect(peer.getByRole('heading', { name: '衍生报告' })).toBeVisible();
-    await peer.getByRole('button', { name: '摘要', exact: true }).click();
+    await peer.getByRole('link', { name: '摘要', exact: true }).click();
     await expect(peer.getByLabel('章节正文')).toHaveValue('校审后的共同结论 [[cite:m1]]');
     await peer.goto(versionURL);
     await peer.getByRole('button', { name: '以此版本开启下一版草稿' }).click();
     await expect(peer.getByLabel('章节正文')).toBeEditable();
-    await peer.getByText('过程资料', { exact: true }).click();
+    await peer.getByRole('tab', {name:'资料',exact:true}).click();
     await peer.getByLabel('选择资料文件').setInputFiles({
       name: 'notes.txt',
       mimeType: 'text/plain',
@@ -192,11 +191,11 @@ async function reportJourney(browser, info, network) {
     await peer.getByRole('button', { name: '上传共享资料' }).click();
     await expect(peer.getByRole('link', { name: 'notes.txt' })).toBeVisible();
     await reader.reload();
-    await reader.getByText('过程资料', { exact: true }).click();
+    await reader.getByRole('tab', {name:'资料',exact:true}).click();
     await expect(reader.getByRole('link', { name: 'notes.txt' })).toBeVisible();
     await reader.goto(versionURL);
-    await expect(reader.locator('.release-credits time')).toHaveAttribute('datetime', publishedAt);
-    await expect(reader.locator('.release-credits dd').first()).toContainText(writer.name);
+    await expect(reader.locator('#reportsHost dl time')).toHaveAttribute('datetime', publishedAt);
+    await expect(reader.locator('#reportsHost dl dd').first()).toContainText(writer.name);
   } finally {
     await Promise.all([page, peer, reader].map((p) => p.context().close()));
   }

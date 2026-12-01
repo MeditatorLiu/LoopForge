@@ -1,3 +1,4 @@
+import { choose } from '../lib/harness-select.mjs';
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await expect(link(admin, name)).toBeVisible();
   }
   async function citeMaterials(names, compose) {
-    await text(author, 'AI 写作与校审').click();
+    await author.getByRole('tab',{name:'AI',exact:true}).click();
     for (const name of names) await author.getByLabel('引用资料 ' + name, { exact: true }).check();
     await button(author, '生成写作建议').click();
     const draft = author.getByLabel('待采纳正文');
@@ -46,7 +47,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await button(author, '送审').click();
     await expect(author.getByText(/送审版本 rev-/)).toBeVisible();
     await checker.goto(hubURL);
-    await button(checker, '待我处理').click();
+    await checker.getByRole('tab',{name:'待我处理'}).click();
     await link(checker, title).click();
     await button(checker, '认领校审').click();
     await expect(checker.getByLabel('章节正文')).toBeEditable();
@@ -59,7 +60,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
   async function publish(version, bump) {
     await author.reload();
     await text(author, '正式定稿').click();
-    await author.getByLabel('发版方式').selectOption(bump);
+    await choose(author,'发版方式',(bump==='major'?'大版本 ':'小版本 ')+version);
     await author.getByLabel('确认按当前稿定稿', { exact: true }).check();
     await button(author, '确认定稿').click();
     await link(author, '查看正式版 ' + version).click();
@@ -89,21 +90,21 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     for (const [actor, role] of [[writer, '编写'], [reviewer, '校审']]) {
       const grant = admin.getByLabel(actor.name + ' ' + role, { exact: true });
       await grant.check();
-      await button(admin.locator('.row').filter({ has: grant }), '保存分工').click();
-      await expect(admin.getByRole('group', { name: role + '人', exact: true })
-        .getByRole('checkbox', { name: role + '人 ' + actor.name, exact: true })).toBeVisible();
+      await button(admin, '保存分工').click();
+      await expect(admin.locator('.dr-row').filter({has:grant}).getByText('已保存')).toBeVisible();
     }
-    await text(admin, '过程资料').click();
+    await admin.getByRole('tab',{name:'资料',exact:true}).click();
     await upload('采样记录.txt');
     await upload('交接记录.txt');
+    await admin.getByRole('tab',{name:'报告',exact:true}).click();
     await admin.getByLabel('报告标题').fill(title);
-    await admin.getByLabel('报告模板').selectOption('blank');
+    await choose(admin, '报告模板', '空白报告');
     await admin.getByLabel('编写人 ' + writer.name, { exact: true }).check();
     await admin.getByLabel('校审人 ' + reviewer.name, { exact: true }).check();
     await button(admin, '创建草稿').click();
     await expect(admin.getByRole('heading', { name: title })).toBeVisible();
     const reportURL = admin.url();
-    const reportId = new URL(reportURL).hash.split('/')[2];
+    const reportId = new URL(reportURL).hash.split('/')[3];
     const path = '/api/doc-reports/' + reportId;
     async function read(ref) {
       const res = await admin.request.get(path + ref);
@@ -132,7 +133,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await button(author, '以此版本开启下一版草稿').click();
     await expect(body).toHaveValue(reviewed);
     await admin.goto(hubURL);
-    await text(admin, '过程资料').click();
+    await admin.getByRole('tab',{name:'资料',exact:true}).click();
     await upload('补测交接单.txt');
     await submitAndClaim(hubURL);
     const feedback = '请单列中游补测份数、签收累计及补测单出处。';
@@ -163,8 +164,8 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
       expect(wordText).toContain(value);
     }
     await text(checker, '版本与对比').click();
-    await checker.getByLabel('对比起点').selectOption('v1');
-    await checker.getByLabel('对比终点').selectOption('v1.1');
+    await choose(checker, '对比起点', '正式版 v1');
+    await choose(checker, '对比终点', '正式版 v1.1');
     await button(checker, '对比版本').click();
     const old = checker.getByRole('list', { name: 'v1 对比行', exact: true });
     const next = checker.getByRole('list', { name: 'v1.1 对比行', exact: true });
@@ -172,7 +173,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await expect(old).not.toContainText(cumulative);
     await expect(text(next, first)).toBeVisible();
     await expect(next.getByRole('listitem').filter({ hasText: cumulative })).toHaveText('新增行：' + cumulative);
-    await checker.locator('.version-diff').screenshot({ path: info.outputPath('two-releases.png') });
+    await checker.locator('.dr-diff').screenshot({ path: info.outputPath('two-releases.png') });
 
     await admin.goto(v11URL);
     await text(admin, '经验与技能').click();
@@ -183,7 +184,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     expect(runs).toHaveLength(1);
     const [run] = runs;
     expect(run.releaseLabel).toBe('v1.1');
-    const projectId = new URL(hubURL).hash.split('/')[2];
+    const projectId = new URL(hubURL).hash.split('/')[3];
     async function learning() {
       const res = await admin.request.get('/api/doc-report-spaces/' + projectId + '/learnings');
       expect(res.ok()).toBe(true);
@@ -195,7 +196,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     expect(candidate).toMatchObject({ status: 'proposed', originRunId: run.id });
     await text(admin, '审批候选').click();
     await admin.getByLabel('可复用正文').fill('首批与补测分列，每批核对签收单。');
-    await admin.getByLabel('继承范围').selectOption('project');
+    await choose(admin, '继承范围', '整个项目');
     await button(admin, '确认批准并启用').click();
     await expect(text(admin, '技能 · 已启用 · 整个项目 · 第 1 版')).toBeVisible();
     expect(await learning()).toMatchObject({ id: candidate.id, status: 'approved', originRunId: run.id });

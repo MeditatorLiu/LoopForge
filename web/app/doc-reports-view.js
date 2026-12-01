@@ -10,7 +10,7 @@ Object.assign(window.LF_I18N_EN || {}, { '业务报告': 'Reports' });
     const ticket = ++generation;
     loading = true;
     try {
-      await import('/chatbot/doc-reports.js');
+      if (!window.LoopForgeDocReports) await import('/chatbot/doc-reports.js');
       if (ticket !== generation) return;
       const instance = await window.LoopForgeDocReports.mount(document.getElementById('reportsHost'), {
         route: () => location.hash,

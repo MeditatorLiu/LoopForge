@@ -18,7 +18,7 @@ test('author, reviewer and release reader at phone and desktop widths', async ({
     const [name, value] = u.cookie.split(';')[0].split('=');
     await context.addCookies([{ name, value, url: cfg.base }]);
     const page = await context.newPage();
-    await page.goto(cfg.base + '/app/doc-reports.html#/r/' + doc.report.id);
+    await page.goto(cfg.base + '/#/reports/r/' + doc.report.id);
     return page;
   }
   const author = await open(writer), reader = await open(reviewer);
@@ -42,21 +42,21 @@ test('author, reviewer and release reader at phone and desktop widths', async ({
     }
   }
   try {
-    const section = button(author, '分析');
+    const section = author.getByRole('link',{name:'分析',exact:true});
     await section.focus();
     await author.keyboard.press('Enter');
     await expect(section).toHaveAttribute('aria-current', 'true');
     console.log('outline focus', await author.evaluate(() => document.activeElement.tagName));
     expect.soft(await section.evaluate((n) => n === document.activeElement), 'selected chapter retains keyboard focus').toBe(true);
     await author.keyboard.press('Tab');
-    await expect(button(author, '结论与建议')).toBeFocused();
+    await expect(author.getByRole('link',{name:'结论与建议',exact:true})).toBeFocused();
     const stations = Array.from({ length: 12 }, (_, i) => 'STATION-' + String(i + 1).padStart(5, '0'));
     const table = [stations, stations.map(() => '---'), stations.map(() => '合格')].map((r) => '| ' + r.join(' | ') + ' |').join('\n');
     const body = author.getByLabel('章节正文');
     await body.fill('十二个断面的复测结果如下。\n\n' + table);
     await button(author, '预览').click();
-    await expect(author.locator('.preview table')).toBeVisible();
-    await measure(author, 'author-preview', body);
+    await expect(author.locator('#reportsHost article table')).toBeVisible();
+    await measure(author, 'author-preview', author.locator('#reportsHost article'));
     await button(author, '送审').click();
     await expect(author.getByText(/送审版本 rev-1/)).toBeVisible();
     await reader.reload();
@@ -77,6 +77,7 @@ test('author, reviewer and release reader at phone and desktop widths', async ({
     await author.getByLabel('确认按当前稿定稿', { exact: true }).check();
     await button(author, '确认定稿').click();
     await author.getByRole('link', { name: '查看正式版 v1' }).click();
+    await expect(author.locator('#reportsHost').getByText('正式版本 v1',{exact:true})).toBeVisible();
     const tableView = author.locator('article table');
     await expect(tableView).toBeVisible();
     await measure(author, 'release-table', tableView.locator('th').first());
@@ -95,4 +96,17 @@ test('author, reviewer and release reader at phone and desktop widths', async ({
   } finally {
     await Promise.all([author, reader].map((p) => p.context().close()));
   }
+});
+
+test('medium-width tools drawer returns keyboard focus without remounting the editor',async({page})=>{
+  const {preparedReport,login}=await import('../lib/report-workspace.mjs');
+  const f=await preparedReport(),origin=await login(page,f.writer);
+  await page.setViewportSize({width:1100,height:800});await page.goto(origin+f.href);
+  const body=page.getByLabel('章节正文',{exact:true});await body.fill('首批签收 45 份。');
+  const toggle=page.getByRole('button',{name:'辅助面板',exact:true});await toggle.click();
+  await expect(page.getByRole('tab',{name:'资料',exact:true})).toBeFocused();
+  await page.getByRole('tab',{name:'经验',exact:true}).click();await page.keyboard.press('Escape');
+  await expect(toggle).toBeFocused();await expect(body).toHaveValue('首批签收 45 份。');
+  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'收起章节'}).click();
+  await expect(page.locator('#dr-outline')).toBeHidden();await page.getByRole('button',{name:'展开章节'}).click();await expect(page.locator('#dr-outline')).toBeVisible();
 });

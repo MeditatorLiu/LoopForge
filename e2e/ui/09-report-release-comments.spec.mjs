@@ -27,7 +27,7 @@ test('release confirms the displayed comment count in the writer session', async
     await act(reviewer, 'claim');
     for (const body of comments) await req(reviewer, 'POST', path + '/comments', { body });
     await act(reviewer, outcome);
-    return { path, url: cfg.base + '/app/doc-reports.html#/r/' + d.report.id, revision: d.latestRevision.id };
+    return { path, url: cfg.base + '/#/reports/r/' + d.report.id, revision: d.latestRevision.id };
   }
   async function session(u) {
     const context = await browser.newContext();
@@ -51,7 +51,7 @@ test('release confirms the displayed comment count in the writer session', async
     await page.goto(local.url);
     await page.getByText('正式定稿', { exact: true }).click();
     await expect(summary).toContainText('未解决评论 1 条');
-    await page.getByText('评论', { exact: true }).click();
+    await page.getByRole('tab', {name:'评论',exact:true}).click();
     await ack.check();
     await page.getByRole('button', { name: '标为已解决' }).click();
     await expect(page.getByRole('button', { name: '重新打开' })).toBeVisible();
@@ -83,7 +83,7 @@ test('release confirms the displayed comment count in the writer session', async
     await page.getByText('正式定稿', { exact: true }).click();
     await expect(summary).toContainText('未解决评论 0 条');
     await ack.check();
-    await peer.getByText('评论', { exact: true }).click();
+    await peer.getByRole('tab', {name:'评论',exact:true}).click();
     await peer.getByLabel('评论正文').fill('请核对交接时间。');
     await peer.getByRole('button', { name: '添加章节评论' }).click();
     await expect(peer.getByText('请核对交接时间。', { exact: true })).toBeVisible();
@@ -94,19 +94,19 @@ test('release confirms the displayed comment count in the writer session', async
     await expect(ack).toBeDisabled();
     await expect(page.getByText(/未解决评论数量已变化/)).toBeVisible();
     expect((await req(writer, 'GET', concurrent.path)).releases).toHaveLength(0);
-    await page.getByText('评论', { exact: true }).click();
+    await page.getByRole('tab', {name:'评论',exact:true}).click();
     await expect(page.getByText('请核对交接时间。', { exact: true })).toBeVisible();
     await expect(summary).toContainText('未解决评论 1 条');
+    await page.getByRole('button',{name:'刷新评论数并重新核对'}).click();
     await expect(ack).toBeEnabled();
     await expect(ack).not.toBeChecked();
     await page.reload();
     await page.getByText('正式定稿', { exact: true }).click();
-    await page.getByText('评论', { exact: true }).click();
+    await page.getByRole('tab', {name:'评论',exact:true}).click();
     await expect(page.getByText('请核对交接时间。', { exact: true })).toBeVisible();
     await expect(summary).toContainText('未解决评论 1 条');
     await expect(ack).not.toBeChecked();
-    await confirm.click();
-    await expect(page.getByText('请先确认已核对当前稿。')).toBeVisible();
+    await expect(confirm).toBeDisabled();
     expect(attempts).toHaveLength(1);
     await ack.check();
     const retried = await release();

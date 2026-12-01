@@ -23,7 +23,11 @@ import (
 
 // Run the real platform router on an ephemeral loopback port, with an
 // independent SQLite database. No bench secrets, tokens or local deployment.
-func TestDocReportLocalBrowser(t *testing.T)   { runReportBrowser(t, "05-doc-reports.spec.mjs") }
+func TestDocReportLocalBrowser(t *testing.T)  { runReportBrowser(t, "05-doc-reports.spec.mjs") }
+func TestDocReportEditorBrowser(t *testing.T) { runReportBrowser(t, "12-report-editor.spec.mjs") }
+func TestDocReportGovernanceBrowser(t *testing.T) {
+	runReportBrowser(t, "13-report-governance.spec.mjs")
+}
 func TestDocReportShellBrowser(t *testing.T)   { runReportBrowser(t, "11-report-shell.spec.mjs") }
 func TestDocReportLocalAIBrowser(t *testing.T) { runReportBrowser(t, "06-report-ai.spec.mjs") }
 func TestDocReportLocalWaterPilotBrowser(t *testing.T) {
@@ -66,7 +70,7 @@ func runReportBrowser(t *testing.T, spec string) {
 	if ai || spec == "07-report-word.spec.mjs" {
 		setDocReportAIForTest(t, syntheticReportAI)
 	}
-	if ai {
+	if ai || spec == "13-report-governance.spec.mjs" {
 		t.Setenv("DOC_REPORT_SYNTHETIC_AI", "1")
 		guide, err := os.ReadFile("../../docs/ai-doc-platform/water-pilot/编校约定.txt")
 		if err != nil {
@@ -115,7 +119,8 @@ func runReportBrowser(t *testing.T, spec string) {
 	if _, err = s.CreateLocalAccount("synthetic-test-admin", hex.EncodeToString(secret), true); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", ""))
+	router := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	server := httptest.NewServer(router)
 	defer server.Close()
 	e2e, err := filepath.Abs("../../e2e")
 	if err != nil {
@@ -148,11 +153,18 @@ func runReportBrowser(t *testing.T, spec string) {
 		t.Logf("browser screenshots: %s", outDir)
 	}
 	launchArgs := ""
-	if spec == "05-doc-reports.spec.mjs" {
+	if spec == "05-doc-reports.spec.mjs" || spec == "11-report-shell.spec.mjs" || spec == "12-report-editor.spec.mjs" {
 		t.Setenv("DOC_REPORT_NETWORK_HTTP", "1")
 		launchArgs = `,args:["--host-resolver-rules=MAP loopforge-doc-report.test 127.0.0.1","--no-proxy-server"]`
 	}
-	conf := "module.exports={testDir:" + strconv.Quote(filepath.Join(e2e, "ui")) + ",timeout:90000,outputDir:" + strconv.Quote(outDir) + ",use:{launchOptions:{executablePath:process.env.E2E_CHROMIUM" + launchArgs + "}}}"
+	if spec == "05-doc-reports.spec.mjs" && os.Getenv("DOC_REPORT_BROWSER_TLS") == "1" {
+		tls := httptest.NewTLSServer(router)
+		defer tls.Close()
+		t.Setenv("DOC_REPORT_BROWSER_HTTPS_ORIGIN", tls.URL)
+		t.Setenv("DOC_REPORT_NETWORK_HTTP", "")
+		launchArgs = `,args:["--ignore-certificate-errors","--no-proxy-server"]`
+	}
+	conf := "module.exports={testDir:" + strconv.Quote(filepath.Join(e2e, "ui")) + ",timeout:90000,outputDir:" + strconv.Quote(outDir) + ",use:{actionTimeout:8000,launchOptions:{executablePath:process.env.E2E_CHROMIUM" + launchArgs + "}}}"
 	if err = os.WriteFile(config, []byte(conf), 0600); err != nil {
 		t.Fatal(err)
 	}
