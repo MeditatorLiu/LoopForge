@@ -5,6 +5,7 @@ import {useResource,useT,useShell,Action,Tabs,SafeHTML,Loading} from './ui';
 import {useEditor} from './useEditor';
 import {TeamPicker} from './Project';
 import {Knowledge,Materials,Learnings} from './Panels';
+import {Comments,Review} from './Review';
 import {Suggestions} from './Suggestions';
 
 export function Workspace({route}){
@@ -22,15 +23,17 @@ function Workbench({initial,route}){
   const editable=data.allowedActions.includes('edit');
   async function flush(){await editor.current?.flush();}
   async function apply(next){
-    D(next);U(i=>i+1);
+    D(next);setCounts({open:next.openComments,signature:''});U(i=>i+1);
     S(old=>({...old,releases:[...(next.releases||[]),...(old.releases||[]).filter(r=>r.reportId!==route.id)]}));
   }
   const refresh=async()=>apply(await api(path));
   async function mutate(method,suffix,payload){await flush();try{await apply(await api(path+suffix,method,payload));}catch(e){if(e.code==='structure_conflict')await refresh();throw e;}}
+  const [counts,setCounts]=useState({open:data.openComments,signature:''});
+  function sync(rows){setCounts({open:rows.filter(r=>r.status==='open').length,signature:JSON.stringify(rows.map(r=>[r.id,r.rowVersion]))});}
   const props={data,space,section,flush,refresh,apply};
   const title=data.report.state==='released'?data.latestRelease?.title:data.report.state==='in_review'&&!editable?(data.latestRevision?.title||t('历史送审稿（原始标题未记录）','Historical submission')):data.report.title;
   const labels=[['materials',t('资料','Materials')],['ai','AI'],['comments',t('评论','Comments')],['versions',t('版本','Versions')],['knowledge',t('知识','Knowledge')],['learnings',t('经验','Experience')]];
-  return <><a href={projectRoute(space.projectId)}>{space.name}</a><h2>{title}</h2><p>{data.report.state}</p>
+  return <><a href={projectRoute(space.projectId)}>{space.name}</a><h2>{title}</h2><Review key={data.report.stateVersion} {...props} open={counts.open} commentVersion={counts.signature} reloadCount={async()=>sync(await api(path+'/comments'))}/>
     <Metadata key={data.report.stateVersion} {...{data,space,mutate}}/>
     <div className="dr-bench"><nav aria-label={t('章节','Sections')}><h3>{t('章节','Sections')}</h3>
       {data.sections.map(s=><a key={s.sectionId} aria-current={section.sectionId===s.sectionId} href={sectionRoute(route.id,s.sectionId)}>{s.heading}</a>)}
@@ -38,7 +41,7 @@ function Workbench({initial,route}){
     <Editor key={section.sectionId+':'+epoch} {...{editor,path,section,editable,data,mutate}} saved={updated=>D(old=>({...old,sections:old.sections.map(s=>s.sectionId===updated.sectionId?updated:s)}))}/>
     <aside><Tabs items={labels} value={tab} change={v=>{T(v);V(old=>old.includes(v)?old:[...old,v]);}}/>
       {seen.map(key=><div hidden={tab!==key} key={key}>
-        {key==='materials'?<Materials {...props}/>:key==='knowledge'?<Knowledge {...props}/>:key==='learnings'?<Learnings {...props}/>:key==='ai'?<Suggestions {...props} active={tab===key}/>:null}
+        {key==='comments'?<Comments {...props} sync={sync}/>:key==='materials'?<Materials {...props}/>:key==='knowledge'?<Knowledge {...props}/>:key==='learnings'?<Learnings {...props}/>:key==='ai'?<Suggestions {...props} active={tab===key}/>:null}
       </div>)}</aside></div></>;
 }
 function Metadata({data,space,mutate}){
