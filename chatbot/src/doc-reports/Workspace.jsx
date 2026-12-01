@@ -353,14 +353,35 @@ function Editor({ editor, path, data, section, editable, mutate, saved }) {
     session = useEditor(path, section, saved),
     { s, edit, flush } = session;
   const [citation, showCitation] = useState(false);
-  const cited = useResource(
-    async () =>
-      citation
-        ? (await api(path + "/revisions/draft")).sources?.[section.sectionId] ||
-          []
-        : [],
-    [path, section.sectionId, citation],
-  );
+  const cited = useResource(async () => {
+    if (!citation) return [];
+    const [snapshot, materials] = await Promise.all([
+      api(path + "/revisions/draft"),
+      api(
+        spacePath(data.report.projectId) +
+          "/materials?reportId=" +
+          encodeURIComponent(data.report.id),
+      ),
+    ]);
+    const verified = snapshot.sources?.[section.sectionId] || [];
+    const alreadyCited = new Set(verified.map((source) => source.ref));
+    const markers = new Set(verified.map((source) => source.marker));
+    return [
+      ...verified,
+      ...materials
+        .filter(
+          (m) =>
+            m.textStatus !== "unsupported" &&
+            !alreadyCited.has(m.id) &&
+            !markers.has(m.id + "_1"),
+        )
+        .map((m) => ({
+          marker: m.id + "_1",
+          title: m.name,
+          unverified: true,
+        })),
+    ];
+  }, [path, section.sectionId, citation]);
   const [preview, setPreview] = useState(!editable),
     [result, setResult] = useState(null),
     [copy, setCopy] = useState(false),
@@ -438,6 +459,16 @@ function Editor({ editor, path, data, section, editable, mutate, saved }) {
                 saving: t("保存中…", "Saving…"),
                 failed: t("未保存", "Not saved"),
               }[s.status]}
+          {editable && s.status === "saved" && s.base.updatedAt && (
+            <time dateTime={s.base.updatedAt}>
+              {" "}
+              ·{" "}
+              {new Intl.DateTimeFormat(t("zh-CN", "en"), {
+                hour: "2-digit",
+                minute: "2-digit",
+              }).format(new Date(s.base.updatedAt))}
+            </time>
+          )}
         </small>
       </div>
       <Action onClick={() => setPreview(!preview)}>
@@ -486,9 +517,21 @@ function Editor({ editor, path, data, section, editable, mutate, saved }) {
                       showCitation(false);
                     }}
                   >
-                    {v.title} · {v.marker}
+                    {v.title} ·{" "}
+                    {v.unverified
+                      ? t("待核实来源", "Unverified source")
+                      : v.marker}
                   </Action>
                 ))}
+                {cited.error && <Loading resource={cited} />}
+                {cited.value?.some((v) => v.unverified) && (
+                  <p>
+                    {t(
+                      "待核实标记只插入正文。核对并采纳带有该来源的建议后，定稿可显示编号出处。",
+                      "An unverified marker inserts text only. Review and accept a suggestion with that source to include it in the release references.",
+                    )}
+                  </p>
+                )}
                 {cited.value?.length === 0 &&
                   t(
                     "本章尚无已核实引用。可在 AI 面板选择资料并核对建议来源。",

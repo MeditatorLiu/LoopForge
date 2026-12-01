@@ -99,6 +99,10 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   expect(requests).toEqual([]);
   await checkHTTP(page);
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && /content security policy/i.test(message.text())) errors.push(message.text());
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("#railDocReportsEntry").click();
   await expect(host.getByRole("link", { name: project.name })).toBeVisible();
@@ -111,6 +115,7 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
   expect(geometry[1]).toBe(390);
   await host.getByRole("link", { name: project.name }).click();
   const selector = host.getByRole("button", { name: /^报告模板：/ });
+  await expect(selector).toHaveCSS("transition-duration", "0s");
   await selector.click();
   const popup = page.getByRole("listbox", { name: "报告模板" });
   await expect(selector).toHaveCSS("border-radius", "8px");
@@ -150,6 +155,8 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
     host.getByText(data.report.title, { exact: true }),
   ).toBeVisible();
   await expect(page.locator("#reportsView h1")).toHaveText("Reports");
+  await expect(page.locator("#pageTitle")).toHaveText("Reports");
+  await expect(page.locator("#railDocReportsEntry")).toHaveAccessibleName("Reports");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(

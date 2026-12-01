@@ -48,6 +48,11 @@ export function Home() {
         p.ownerId === auth.user.id ||
         p.members?.some((m) => m.userId === auth.user.id),
     );
+    const preferred = shell.preferredProjectId?.();
+    if (preferred)
+      mine.sort(
+        (a, b) => Number(b.id === preferred) - Number(a.id === preferred),
+      );
     const result = [];
     for (let i = 0; i < mine.length; i += 4)
       result.push(

@@ -167,7 +167,9 @@ beforeEach(() => {
     [url + "/revisions"]: hist,
     [url + "/revisions/v1"]: frozen,
     [url + "/revisions/draft"]: {
-      sources: { s: [{ title: "签收单", marker: "mat_1" }] },
+      sources: {
+        s: [{ title: "签收单", ref: "receipt", marker: "receipt_1" }],
+      },
     },
     [url + "/comments"]: [
       {
@@ -339,8 +341,13 @@ test("workspace keeps panel text while switching, edits structure and previews",
   await click("保存报告成员");
   await click("标题");
   await click("插入引用");
-  await screen.findByText("签收单 · mat_1");
-  await click("签收单 · mat_1");
+  await screen.findByText("签收单 · receipt_1");
+  await click("签收单 · receipt_1");
+  await click("插入引用");
+  await click("采样单.txt · 待核实来源");
+  const body = screen.getByLabelText("章节正文").value;
+  expect(body).toContain("[[cite:receipt_1]]");
+  expect(body).toContain("[[cite:mat_1]]");
   await click("预览");
   await screen.findByText("排版内容");
   await click("查看原文");
@@ -460,7 +467,8 @@ test("AI operations retain the selected immutable version id, use explicit choic
       output: { comments: [{ body: "单位？", quote: "45" }] },
     },
   ];
-  stubs[url + "/ai/suggestions"] = rows;
+  stubs[url + "/ai/suggestions"] = [{ ...rows[0], status: "running" }, rows[1]];
+  stubs["/api/doc-report-suggestions/sw"] = rows[0];
   view(
     <Suggestions
       {...{
@@ -475,6 +483,7 @@ test("AI operations retain the selected immutable version id, use explicit choic
     />,
   );
   await screen.findByText("写作建议 · 待确认");
+  stubs[url + "/ai/suggestions"] = rows;
   await choose("报告模型", "试用模型");
   await choose("写作方式", "扩写");
   await fill("给 AI 的要求", "复核");

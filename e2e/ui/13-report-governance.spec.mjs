@@ -52,6 +52,15 @@ test("project roles, report assignments, scoped attachments and lifecycle contro
   await expect(links).toHaveCount(n.sections.length + 1);
   await links.nth(1).click();
   await w.getByText("章节操作", { exact: true }).click();
+  const movedHref = await links.nth(1).getAttribute("href");
+  await w.getByRole("button", { name: "上移" }).click();
+  await expect(links.first()).toHaveAttribute("href", movedHref);
+  if (!(await w.getByRole("button", { name: "下移" }).isVisible()))
+    await w.getByText("章节操作", { exact: true }).click();
+  await w.getByRole("button", { name: "下移" }).click();
+  await expect(links.nth(1)).toHaveAttribute("href", movedHref);
+  if (!(await w.getByRole("button", { name: "删除本章" }).isVisible()))
+    await w.getByText("章节操作", { exact: true }).click();
   await w.getByRole("button", { name: "删除本章" }).click();
   await author.locator("#confirmOkBtn").click();
   await expect(links).toHaveCount(n.sections.length);
@@ -81,9 +90,52 @@ test("project roles, report assignments, scoped attachments and lifecycle contro
     (await f.req(f.writer, "GET", f.path)).latestRelease.id,
   );
   await expect(w.getByRole("heading", { name: "监测续篇" })).toBeVisible();
+  const derivedHref = author.url();
+  await w.getByRole("button", { name: "送审", exact: true }).click();
+  await viewer.goto(derivedHref);
+  await viewer.getByRole("button", { name: "认领校审" }).click();
+  await viewer.getByRole("button", { name: "完成校审" }).click();
+  await author.reload();
+  await w.getByText("正式定稿", { exact: true }).click();
+  await w.getByLabel("确认按当前稿定稿", { exact: true }).check();
+  await w.getByRole("button", { name: "确认定稿" }).click();
+  await choose(author, "正式版来源", "监测交接复核（合成） · v1");
+  const start = author.waitForRequest(
+    (r) => r.method() === "POST" && r.url().endsWith("/actions/start_draft"),
+  );
+  await w.getByRole("button", { name: "开启下一版草稿" }).click();
+  expect((await start).postDataJSON().seedReleaseId).toBe(
+    (await f.req(f.writer, "GET", f.path)).latestRelease.id,
+  );
+  await expect(
+    w.getByRole("button", { name: "送审", exact: true }),
+  ).toBeVisible();
   expect(await f.req(f.writer, "GET", f.path + "/revisions/v1")).toEqual(
     frozen,
   );
+  await w.getByRole("tab", { name: "评论", exact: true }).click();
+  await w.getByLabel("评论正文").fill("请核对本批次");
+  await w.getByRole("button", { name: "添加章节评论" }).click();
+  const comment = w.getByText("请核对本批次", { exact: true }).locator("..");
+  await comment.getByText("回复评论", { exact: true }).click();
+  await comment.getByLabel("回复正文").fill("已核对签收记录");
+  await comment.getByRole("button", { name: "提交回复" }).click();
+  await expect(
+    w.getByText("回复 · 请核对本批次", { exact: true }),
+  ).toBeVisible();
+  await comment.getByRole("button", { name: "标为已解决" }).click();
+  await comment.getByRole("button", { name: "重新打开" }).click();
+  await expect(
+    comment.getByRole("button", { name: "标为已解决" }),
+  ).toBeVisible();
+  await page.goto(derivedHref);
+  await host.getByText("归档管理", { exact: true }).click();
+  await host.getByRole("button", { name: "归档报告" }).click();
+  await expect(host.getByText("已归档", { exact: true })).toBeVisible();
+  if (!(await host.getByRole("button", { name: "恢复报告" }).isVisible()))
+    await host.getByText("归档管理", { exact: true }).click();
+  await host.getByRole("button", { name: "恢复报告" }).click();
+  await expect(host.getByText("已归档", { exact: true })).toHaveCount(0);
   await Promise.all([viewer.close(), author.close()]);
 });
 
@@ -127,15 +179,29 @@ test("report-specific knowledge uses the selected connector and report id", asyn
   await expect(
     host.getByText("个人绑定 · 已撤销", { exact: true }),
   ).toBeVisible();
-  const admin=await page.context().browser().newPage();await login(admin,f.owner);
-  const members=f.project.members.filter(m=>m.userId!==f.reviewer.id);
-  await f.req(f.owner,'PUT','/api/projects',{...f.project,members});
-  await admin.goto(origin+'/#/reports/p/'+f.project.id+'/settings');
-  const settings=admin.locator('#reportsHost');
-  await settings.getByRole('button',{name:'清除失效分工 #'+f.reviewer.id,exact:true}).click();
-  await expect(settings.getByRole('button',{name:/清除失效分工/})).toHaveCount(0);
-  await settings.getByRole('button',{name:'停用报告空间',exact:true}).click();await admin.locator('#confirmOkBtn').click();
-  await expect(settings.getByRole('button',{name:'开启报告空间'})).toBeVisible();
-  await page.goto(origin+'/#/reports/p/'+f.project.id);await expect(host.getByText(/报告空间尚未开启/)).toBeVisible();
+  const admin = await page.context().browser().newPage();
+  await login(admin, f.owner);
+  const members = f.project.members.filter((m) => m.userId !== f.reviewer.id);
+  await f.req(f.owner, "PUT", "/api/projects", { ...f.project, members });
+  await admin.goto(origin + "/#/reports/p/" + f.project.id + "/settings");
+  const settings = admin.locator("#reportsHost");
+  await settings
+    .getByRole("button", {
+      name: "清除失效分工 #" + f.reviewer.id,
+      exact: true,
+    })
+    .click();
+  await expect(
+    settings.getByRole("button", { name: /清除失效分工/ }),
+  ).toHaveCount(0);
+  await settings
+    .getByRole("button", { name: "停用报告空间", exact: true })
+    .click();
+  await admin.locator("#confirmOkBtn").click();
+  await expect(
+    settings.getByRole("button", { name: "开启报告空间" }),
+  ).toBeVisible();
+  await page.goto(origin + "/#/reports/p/" + f.project.id);
+  await expect(host.getByText(/报告空间尚未开启/)).toBeVisible();
   await admin.close();
 });

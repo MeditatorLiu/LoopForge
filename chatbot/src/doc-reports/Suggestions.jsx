@@ -58,15 +58,44 @@ export function Suggestions({
     ...(history.value?.releases || []),
   ];
   const ref = versions.some((v) => v.id === rev) ? rev : versions[0]?.id;
-  const pending = rows.value?.some((r) =>
-    ["queued", "running"].includes(r.status),
-  );
+  const [observed, setObserved] = useState(null),
+    [pollError, setPollError] = useState("");
+  const suggestions =
+    observed?.base === rows.value ? observed?.updates : rows.value;
   useEffect(() => {
-    if (active && pending) {
-      const timer = setTimeout(rows.retry, 550);
-      return () => clearTimeout(timer);
-    }
-  }, [rows.value, active, pending]);
+    const pending = suggestions?.filter((row) =>
+      ["queued", "running"].includes(row.status),
+    );
+    if (!active || !pending?.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const changed = await Promise.all(
+          pending.map((row) =>
+            api(
+              "/api/doc-report-suggestions/" + encodeURIComponent(row.id),
+              "GET",
+              undefined,
+              controller.signal,
+            ),
+          ),
+        );
+        if (controller.signal.aborted) return;
+        const byId = new Map(changed.map((row) => [row.id, row]));
+        setObserved({
+          base: rows.value,
+          updates: suggestions.map((row) => byId.get(row.id) || row),
+        });
+        setPollError("");
+      } catch (error) {
+        if (!controller.signal.aborted) setPollError(error.message);
+      }
+    }, 550);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [suggestions, active, rows.value]);
   async function generate(kind) {
     await flush();
     await api(path + "/ai/" + kind, "POST", {
@@ -151,8 +180,21 @@ export function Suggestions({
           )}
         </>
       )}
-      {rows.value ? (
-        rows.value.map((r) => (
+      {pollError && (
+        <p role="alert">
+          {pollError}{" "}
+          <Action
+            onClick={() => {
+              setPollError("");
+              rows.retry();
+            }}
+          >
+            {t("重试", "Retry")}
+          </Action>
+        </p>
+      )}
+      {suggestions ? (
+        suggestions.map((r) => (
           <Suggestion
             key={r.id + ":" + r.status}
             row={r}
@@ -160,13 +202,24 @@ export function Suggestions({
             versions={versions}
             decide={(args) =>
               withSavedDraft(async () => {
-                await api(
-                  "/api/doc-report-suggestions/" +
-                    encodeURIComponent(r.id) +
-                    "/decide",
-                  "POST",
-                  args,
-                );
+                try {
+                  await api(
+                    "/api/doc-report-suggestions/" +
+                      encodeURIComponent(r.id) +
+                      "/decide",
+                    "POST",
+                    args,
+                  );
+                } catch (error) {
+                  if (error.code === "section_conflict")
+                    throw new Error(
+                      t(
+                        "正文已有新版。请保留需要的建议文字，再重新生成。",
+                        "The section changed. Keep the proposed text you need and generate a new suggestion.",
+                      ),
+                    );
+                  throw error;
+                }
                 await refresh();
                 rows.retry();
               })
