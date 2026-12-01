@@ -9,7 +9,7 @@ COPY chatbot/package.json chatbot/package-lock.json chatbot/
 RUN --mount=type=cache,target=/root/.npm npm --prefix chatbot ci --include=dev --no-audit --no-fund
 COPY chatbot/ chatbot/
 COPY web/app/ web/app/
-RUN npm --prefix chatbot run build && test -f web/native-chat/index.html
+RUN npm --prefix chatbot run build && test -f web/native-chat/index.html && test -f web/native-chat/doc-reports.js
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
 ARG TARGETOS
 ARG TARGETARCH

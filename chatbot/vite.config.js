@@ -9,9 +9,10 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: new URL("./index.html", import.meta.url).pathname,
+        "doc-reports": new URL("./src/doc-reports/entry.jsx", import.meta.url).pathname,
         "prompt-editor": new URL("./src/prompt-editor-entry.jsx", import.meta.url).pathname,
       },
-      output: { entryFileNames: (chunk) => chunk.name === "prompt-editor" ? "prompt-editor.js" : "assets/[name]-[hash].js" },
+      output: { entryFileNames: (chunk) => ["prompt-editor", "doc-reports"].includes(chunk.name) ? "[name].js" : "assets/[name]-[hash].js" },
     },
   },
   server: {
