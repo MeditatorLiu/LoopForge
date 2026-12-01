@@ -1,0 +1,112 @@
+import React,{useState} from 'react';
+import {api,spacePath} from './http';
+import {newUUID} from './ids';
+import {base,projectRoute,reportRoute} from './route';
+import {Action,Select,Tabs,useResource,Loading,useShell,useT} from './ui';
+import {Materials,Knowledge,Learnings} from './Panels';
+
+export function Home() {
+  const shell=useShell(),t=useT();
+  const projects=useResource(async signal=>{
+    const [auth,all]=await Promise.all(['/api/auth/current','/api/projects'].map(path=>api(path,'GET',undefined,signal)));
+    if(!auth.authRequired)throw new Error(t('报告空间需要管理员开启登录鉴权。','Login must be enabled.'));
+    const mine=all.filter(p=>p.ownerId===auth.user.id || p.members?.some(m=>m.userId===auth.user.id));
+    const result=[];
+    for(let i=0;i<mine.length;i+=4) result.push(...await Promise.all(mine.slice(i,i+4).map(async p=>{
+      try {
+        const space=await api(spacePath(p.id),'GET',undefined,signal);
+        const queue=space.enabled ? await api(spacePath(p.id)+'/queue','GET',undefined,signal):[];
+        return {p,queue};
+      } catch(e){return {p,error:e.message};}
+    })));
+    return result;
+  },[]);
+  const [create,setCreate]=useState(false);
+  return <><div className="dr-heading"><h2>{t('报告空间','Report spaces')}</h2>
+    <Action onClick={()=>setCreate(!create)}>{t('新建项目','New project')}</Action></div>
+    {create && <NewProject/>}
+    {!projects.value?<Loading resource={projects}/>:<div className="dr-columns">
+    <section><h3>{t('我的项目','My projects')}</h3>{projects.value.map(({p,error})=><p key={p.id}><a href={projectRoute(p.id)}>{p.name}</a> {error && <small role="alert">{error}</small>}</p>)}</section>
+    <section><h3>{t('待我处理','My queue')}</h3>{projects.value.flatMap(({queue=[],p})=>queue.map(r=><p key={r.id}><a href={reportRoute(r.id)}>{r.title}</a> · {p.name}</p>))}
+    {!projects.value.some(p=>p.queue?.length) && t('当前没有待处理报告。','No reports waiting.')}</section></div>}</>;
+}
+function NewProject() {
+  const shell=useShell(),t=useT(),users=useResource(()=>api('/api/users'),[]);
+  const [name,setName]=useState(''),[search,setSearch]=useState(''),[ids,setIds]=useState([]);
+  return <section><h3>{t('创建项目','Create project')}</h3>
+    <label>{t('项目名称','Project name')}<input value={name} onChange={e=>setName(e.target.value)} maxLength={100}/></label>
+    <label>{t('搜索成员','Find members')}<input value={search} onChange={e=>setSearch(e.target.value)}/></label>
+    {users.value ? users.value.filter(u=>u.id!==shell.user().id && [u.loginName,u.chineseName].join(' ').toLowerCase().includes(search.toLowerCase())).map(u=><Check key={u.id} name={t('项目成员 ','Project member ')+(u.chineseName||u.loginName)} checked={ids.includes(u.id)} change={()=>setIds(toggle(ids,u.id))}/>):<Loading resource={users}/>}
+    <Action primary disabled={!name.trim()} onClick={async()=>{
+      const id='doc-'+newUUID();
+      await api('/api/projects','POST',{id,name:name.trim(),ownerId:shell.user().id,members:ids.map(userId=>({userId,role:'member'}))});
+      shell.navigate(projectRoute(id,'settings'));
+    }}>{t('创建项目','Create project')}</Action></section>;
+}
+export const toggle=(arr,id)=>arr.includes(id)?arr.filter(v=>v!==id):[...arr,id];
+export function Check({name,checked,change,disabled}) {
+  return <label><input type="checkbox" aria-label={name} checked={checked} disabled={disabled} onChange={change}/>{name}</label>;
+}
+export function TeamPicker({space,role,value,onChange}){
+  const t=useT(),label=role==='writer'?t('编写人','Writers'):t('校审人','Reviewers');
+  return <fieldset><legend>{label}</legend>{space.members.filter(m=>space.roles.some(g=>!g.stale && g.role===role && g.userId===m.userId)).map(m=>
+    <Check key={m.userId} name={label+' '+m.name} checked={value.includes(m.userId)} change={()=>onChange(toggle(value,m.userId))}/>)}</fieldset>;
+}
+export function CreateReport({space,source=''}) {
+  const shell=useShell(),t=useT();
+  const [title,T]=useState(''),[template,P]=useState('standard'),[seed,S]=useState(source),[writers,W]=useState([]),[reviewers,R]=useState([]);
+  return <section><h3>{t('创建报告','Create report')}</h3><label>{t('报告标题','Report title')}<input value={title} onChange={e=>T(e.target.value)}/></label>
+    <Select label={t('报告模板','Template')} value={template} options={[['standard',t('标准模板','Standard')],['blank',t('空白报告','Blank')]]} onChange={P}/>
+    <Seed space={space} value={seed} change={S}/><TeamPicker {...{space,value:writers,role:'writer',onChange:W}}/><TeamPicker {...{space,value:reviewers,role:'reviewer',onChange:R}}/>
+    <Action primary disabled={!title.trim()||!writers.length||!reviewers.length} onClick={async()=>{
+      const d=await api(spacePath(space.projectId)+'/reports','POST',{title:title.trim(),template,seedReleaseId:seed,writers,reviewers});shell.navigate(reportRoute(d.report.id));
+    }}>{t('创建草稿','Create draft')}</Action></section>;
+}
+export function Seed({space,value,change}){
+  const t=useT();
+  return <Select label={t('正式版来源','Source release')} value={value} onChange={change} options={[['',t('选择来源（可选）','Select a source (optional)')],...(space.releases||[]).map(r=>[r.id,r.title+' · '+r.label])]}/>;
+}
+function Settings({space,refresh}) {
+  const t=useT(),path=spacePath(space.projectId);
+  const [settings,S]=useState({...space.settings,aiEnabled:space.settings.aiEnabled!==false});
+  const [pending,P]=useState({}),[results,R]=useState({});
+  const roles=id=>pending[id] || space.roles.filter(r=>r.userId===id && !r.stale).map(r=>r.role);
+  async function saveRoles(){
+    const failed={};
+    for(const [id,items] of Object.entries(pending)){
+      try{await api(path+'/roles/'+id,'PUT',{roles:items});R(old=>({...old,[id]:t('已保存','Saved')}));}
+      catch(e){failed[id]=items;R(old=>({...old,[id]:e.message}));}
+    }
+    P(failed);await refresh();
+  }
+  async function save(enabled){
+    try {await api(path,'PUT',{enabled,rowVersion:space.rowVersion,settings});}
+    finally{await refresh();}
+  }
+  return <section><h3>{t('空间与角色设置','Space settings and roles')}</h3>
+    {Object.entries({aiEnabled:t('启用 AI 建议','Enable AI suggestions'),allowSharedKnowledge:t('允许按来源共享知识库','Allow selected knowledge sources'),allowSelfReview:t('允许提交者自审','Allow self-review'),releaseRequiresReviewed:t('退回后必须再次校审','Require review after return')}).map(([k,name])=><Check key={k} name={name} checked={!!settings[k]} change={()=>S({...settings,[k]:!settings[k]})}/>)}
+    <Action primary onClick={()=>save(true)}>{space.enabled?t('保存设置','Save settings'):t('开启报告空间','Enable reports')}</Action>
+    {space.enabled && <><h3>{t('成员分工','Member roles')}</h3>{space.members.map(m=><div key={m.userId} className="dr-row"><strong>{m.name}</strong>
+      {[['writer',t('编写','Write')],['reviewer',t('校审','Review')]].map(([role,name])=><Check key={role} name={m.name+' '+name} checked={roles(m.userId).includes(role)} change={()=>P({...pending,[m.userId]:toggle(roles(m.userId),role)})}/>)}
+      <small>{results[m.userId]}</small></div>)}
+      {[...new Set(space.roles.filter(r=>r.stale).map(r=>r.userId))].map(id=><Action key={id} onClick={async()=>{await api(path+'/roles/'+id,'PUT',{roles:[]});await refresh();}}>{t('清除失效分工','Clear outdated roles')} #{id}</Action>)}
+      <Action disabled={!Object.keys(pending).length} onClick={saveRoles}>{t('保存分工','Save roles')}</Action>
+      <Action onClick={()=>save(false)}>{t('停用报告空间','Disable reports')}</Action></>}</section>;
+}
+export function Project({route}){
+  const shell=useShell(),t=useT(),path=spacePath(route.id);
+  const resource=useResource(()=>api(path),[path]),[saved,setSaved]=useState(null);
+  const space=saved||resource.value,refresh=async()=>setSaved(await api(path));
+  const list=useResource(()=>space?.enabled ? api(path+(route.tab==='queue'?'/queue':'/reports')):[],[path,route.tab,space?.enabled]);
+  if(!space)return <Loading resource={resource}/>;
+  const configure=space.allowedActions.includes('configure');
+  const tabs=[['',t('报告','Reports')],['queue',t('待我处理','My queue')],['materials',t('资料','Materials')],['knowledge',t('知识','Knowledge')],['learnings',t('经验','Learning')],...(configure?[['settings',t('设置','Settings')]]:[])];
+  return <><a href={base}>{t('报告空间','Report spaces')}</a><h2>{space.name}</h2>
+    <Tabs items={tabs} value={route.tab} change={v=>shell.navigate(projectRoute(route.id,v))}/>
+    {route.tab==='settings' && configure ? <Settings space={space} refresh={refresh}/> : !space.enabled ? <p>{t('报告空间尚未开启。','Report space is disabled.')} {configure && <a href={projectRoute(route.id,'settings')}>{t('前往设置','Open settings')}</a>}</p> :
+      route.tab==='materials'?<Materials space={space}/>:route.tab==='knowledge'?<Knowledge space={space}/>:route.tab==='learnings'?<Learnings space={space}/>:
+      <><section><h3>{route.tab==='queue'?t('待我处理','My queue'):t('项目报告','Project reports')}</h3>
+      {list.value ? list.value.map(r=><p key={r.id}><a href={reportRoute(r.id)}>{r.title}</a> <small>{r.state}</small></p>):<Loading resource={list}/>}</section>
+      {!route.tab && space.allowedActions.includes('create') && <CreateReport space={space}/>}</>}
+  </>;
+}

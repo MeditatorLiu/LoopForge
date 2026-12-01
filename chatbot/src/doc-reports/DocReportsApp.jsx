@@ -1,12 +1,20 @@
-import React from 'react';
+import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {parseRoute,base} from './route';
+import {setUser} from './http';
+import {Home,Project} from './Project';
+import {Shell} from './ui';
 import './doc-reports.css';
 
 export function mountReports(host, ctx) {
-  const root = createRoot(host);
-  function applyRoute() {
-    root.render(<h2>{ctx.t('我的项目', 'My projects')}</h2>);
+  const root=createRoot(host);
+  const shell={...ctx,guard:{current:null}};
+  setUser(ctx.user()?.id);
+  function applyRoute(hash=ctx.route()) {
+    const route=parseRoute(hash);
+    root.render(<Shell.Provider value={shell}>{!route?<><p role="alert">{ctx.t('找不到此页面','Page not found')}</p><a href={base}>{ctx.t('报告空间','Report spaces')}</a></>:
+      route.page==='project'?<Project key={route.id} route={route}/>:<Home/>}</Shell.Provider>);
   }
   applyRoute();
-  return {applyRoute, confirmLeave: async () => true, dispose: () => root.unmount()};
+  return {applyRoute,confirmLeave:()=>shell.guard.current?.()??true,dispose:()=>root.unmount()};
 }
