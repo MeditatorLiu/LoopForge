@@ -13,6 +13,7 @@ window.docReportReviewUI = function ({
   reportPath,
   showError,
   createPanel,
+  newUUID,
   learning,
 }) {
   function select(title, entries) {
@@ -61,7 +62,7 @@ window.docReportReviewUI = function ({
         ...args,
       };
       const signature = op + JSON.stringify(payload);
-      if (!keys.has(signature)) keys.set(signature, crypto.randomUUID());
+      if (!keys.has(signature)) keys.set(signature, newUUID());
       return update('POST', '/actions/' + op, {
         ...payload,
         idempotencyKey: keys.get(signature),
@@ -417,7 +418,7 @@ window.docReportReviewUI = function ({
       root.append(...learning.releasePanels(data, s, space, isCurrent));
       const source = data.releases.find((r) => r.label === s.label);
       if (source && data.allowedActions.includes('start_draft')) {
-        const key = crypto.randomUUID();
+        const key = newUUID();
         root.append(
           button('以此版本开启下一版草稿', async () => {
             await api(path + '/actions/start_draft', 'POST', {

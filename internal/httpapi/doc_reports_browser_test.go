@@ -146,7 +146,12 @@ func runReportBrowser(t *testing.T, spec string) {
 		}
 		t.Logf("browser screenshots: %s", outDir)
 	}
-	conf := "module.exports={testDir:" + strconv.Quote(filepath.Join(e2e, "ui")) + ",timeout:90000,outputDir:" + strconv.Quote(outDir) + ",use:{launchOptions:{executablePath:process.env.E2E_CHROMIUM}}}"
+	launchArgs := ""
+	if spec == "05-doc-reports.spec.mjs" {
+		t.Setenv("DOC_REPORT_NETWORK_HTTP", "1")
+		launchArgs = `,args:["--host-resolver-rules=MAP loopforge-doc-report.test 127.0.0.1","--no-proxy-server"]`
+	}
+	conf := "module.exports={testDir:" + strconv.Quote(filepath.Join(e2e, "ui")) + ",timeout:90000,outputDir:" + strconv.Quote(outDir) + ",use:{launchOptions:{executablePath:process.env.E2E_CHROMIUM" + launchArgs + "}}}"
 	if err = os.WriteFile(config, []byte(conf), 0600); err != nil {
 		t.Fatal(err)
 	}

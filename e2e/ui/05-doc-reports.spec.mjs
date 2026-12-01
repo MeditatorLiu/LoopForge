@@ -2,21 +2,22 @@ import { test, expect } from '@playwright/test';
 import { reportTeam } from '../lib/doc-reports.mjs';
 import { cfg } from '../lib/env.mjs';
 
-test('report team edits, returns and confirms an immutable release from the workspace', async ({
-  browser,
-}, info) => {
+async function reportJourney(browser, info, network) {
   test.skip(!['localhost', '127.0.0.1', '[::1]'].includes(new URL(cfg.base).hostname), 'local fixture only');
+  test.skip(network && process.env.DOC_REPORT_NETWORK_HTTP !== '1', 'requires the local browser hostname mapping');
   const { owner, writer, reviewer, projectName } = await reportTeam({
     createProject: false,
   });
+  const browserURL = new URL(cfg.base);
+  if (network) browserURL.hostname = 'loopforge-doc-report.test';
   async function open(actor) {
     const ctx = await browser.newContext({
-      baseURL: cfg.base,
+      baseURL: browserURL.origin,
       reducedMotion: 'reduce',
       viewport: { width: 1280, height: 900 },
     });
     const [name, value] = actor.cookie.split(';')[0].split('=');
-    await ctx.addCookies([{ name, value, url: cfg.base }]);
+    await ctx.addCookies([{ name, value, url: browserURL.origin }]);
     return ctx.newPage();
   }
   const page = await open(owner),
@@ -24,15 +25,36 @@ test('report team edits, returns and confirms an immutable release from the work
     reader = await open(reviewer);
   try {
     await page.goto('/');
+    expect(await page.evaluate(() => window.isSecureContext)).toBe(!network);
+    if (network) expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe('undefined');
     await page.locator('#platformRail #railDocReportsEntry').click();
     await page.getByText('新建项目', { exact: true }).click();
     await page.getByLabel('项目名称').fill(projectName);
-    for (const actor of [writer, reviewer])
-      await page.getByLabel('项目成员 ' + actor.name, { exact: true }).check();
+    const search = page.getByRole('searchbox', { name: '搜索成员' });
+    await search.fill(writer.name);
+    await page.getByRole('checkbox', { name: '项目成员 ' + writer.name, exact: true }).check();
+    await expect(page.getByRole('checkbox', { name: '项目成员 ' + reviewer.name, exact: true })).toHaveCount(0);
+    await search.fill(reviewer.name);
+    await page.getByRole('checkbox', { name: '项目成员 ' + reviewer.name, exact: true }).check();
+    await search.clear();
+    await expect(page.getByRole('checkbox', { name: '项目成员 ' + writer.name, exact: true })).toBeChecked();
+    if (network) {
+      await page.screenshot({ path: info.outputPath('project-create-desktop.png') });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('heading', { name: '报告空间', exact: true }).scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await page.screenshot({ path: info.outputPath('project-create-phone.png') });
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
     await page.getByRole('button', { name: '创建项目', exact: true }).click();
     await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     const projectURL = page.url();
+    expect(new URL(projectURL).hash).toMatch(/^#\/p\/doc-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
     await page.getByRole('button', { name: '开启报告空间' }).click();
+    if (network) {
+      await expect(page.getByRole('heading', { name: '项目报告' })).toBeVisible();
+      await page.screenshot({ path: info.outputPath('project-hub-desktop.png') });
+    }
     async function grant(actor, roles) {
       const row = page.locator('.row').filter({
         has: page.getByText(actor.name, { exact: true }).and(page.locator('strong')),
@@ -127,9 +149,13 @@ test('report team edits, returns and confirms an immutable release from the work
     await expect(credits.locator('dd').nth(0)).toContainText(writer.name);
     await expect(credits.locator('dd').nth(1)).toContainText(reviewer.name);
     const id = new URL(peer.url()).hash.split('/')[2];
-    const response = await peer.request.get('/api/doc-reports/' + id + '/revisions/v1');
-    expect(response.ok()).toBe(true);
-    const { writers, reviewers, createdAt: publishedAt } = await response.json();
+    // Use Chromium's request path; Playwright's Node API client does not
+    // inherit Chromium's synthetic hostname mapping.
+    const { writers, reviewers, createdAt: publishedAt } = await peer.evaluate(async (id) => {
+      const response = await fetch('/api/doc-reports/' + id + '/revisions/v1');
+      if (!response.ok) throw new Error('Revision API returned ' + response.status);
+      return response.json();
+    }, id);
     await expect(credits.locator('dd').nth(0)).toHaveText(writers);
     await expect(credits.locator('dd').nth(1)).toHaveText(reviewers);
     await expect(credits.locator('time')).toHaveAttribute('datetime', publishedAt);
@@ -174,4 +200,9 @@ test('report team edits, returns and confirms an immutable release from the work
   } finally {
     await Promise.all([page, peer, reader].map((p) => p.context().close()));
   }
-});
+}
+
+for (const [network, title] of [[false, 'loopback'], [true, 'non-loopback HTTP']]) {
+  test(`report team edits, returns and confirms an immutable release from the workspace (${title})`,
+    async ({ browser }, info) => reportJourney(browser, info, network));
+}

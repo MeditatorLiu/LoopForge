@@ -3,6 +3,19 @@
   const $ = (id) => document.getElementById(id);
   const main = $('workspace');
   const code = encodeURIComponent;
+  // Explicitly support self-hosted HTTP: only randomUUID requires a secure
+  // origin; getRandomValues is available on ordinary HTTP in modern browsers.
+  function newUUID() {
+    const webCrypto = globalThis.crypto;
+    if (typeof webCrypto?.randomUUID === 'function') return webCrypto.randomUUID();
+    if (typeof webCrypto?.getRandomValues !== 'function')
+      throw new Error('当前浏览器不支持生成安全编号。请使用新版浏览器后重试。');
+    const bytes = webCrypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+    return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  }
   const spacePath = (id) => '/api/doc-report-spaces/' + code(id);
   const reportPath = (id) => '/api/doc-reports/' + code(id);
   const stateName = {
@@ -124,7 +137,13 @@
   }
   function badge(state) {
     const n = el('span', stateName[state] || state, 'hui-badge');
-    n.dataset.tone = state === 'in_review' ? 'info' : 'neutral';
+    n.dataset.tone =
+      {
+        in_review: 'info',
+        reviewed: 'success',
+        returned: 'warn',
+        released: 'success',
+      }[state] || 'neutral';
     return n;
   }
   async function api(path, method = 'GET', body) {
@@ -165,6 +184,7 @@
     reportPath,
     showError,
     createPanel,
+    newUUID,
   });
   const ai = window.docReportAIUI({
     api,
@@ -226,7 +246,7 @@
     if (!space.enabled) return panel;
     for (const m of space.members) {
       const grants = space.roles.filter((g) => g.userId === m.userId);
-      const row = group('row', el('strong', m.name));
+      const row = group('row dr-role-row', el('strong', m.name));
       const inputs = ['writer', 'reviewer'].map((role, i) => {
         const input = field(
           'checkbox',
@@ -311,23 +331,45 @@
     const rows = space.enabled ? await api(path + (queue ? '/queue' : '/reports')) : [];
     if (ticket !== navigation) return;
     $('crumb').textContent = space.name;
-    const view = group('hub', el('h1', space.name));
-    const reload = () => hub(id, ticket, queue);
-    if (space.enabled) {
-      const list = group(
-        'panel',
-        group(
-          'row',
-          button('报告列表', () => hub(id, ticket, false)),
-          button('待我处理', () => hub(id, ticket, true)),
+    const view = group(
+      'hub',
+      group(
+        'dr-heading',
+        el('h1', space.name),
+        el(
+          'p',
+          space.enabled
+            ? '集中跟进报告编写、校审和正式版本。'
+            : '开启报告空间后，就能分配角色并创建第一份报告。',
         ),
+      ),
+    );
+    const reload = () => hub(id, ticket, queue);
+    const canConfigure = space.allowedActions.includes('configure');
+    if (space.enabled) {
+      const allReports = button('报告列表', () => hub(id, ticket, false));
+      allReports.setAttribute('aria-pressed', String(!queue));
+      const pending = button('待我处理', () => hub(id, ticket, true));
+      pending.setAttribute('aria-pressed', String(queue));
+      const list = group('panel dr-list', el('h2', '项目报告'), group('dr-switch', allReports, pending));
+      if (!rows.length)
+        list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。', 'dr-empty'));
+      for (const r of rows)
+        list.append(group('dr-list-row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
+      const primary = group('dr-hub-primary', list);
+      if (space.allowedActions.includes('create')) primary.append(createPanel(space));
+      const tools = el('aside', undefined, 'dr-hub-tools');
+      tools.setAttribute('aria-label', '项目资料与设置');
+      const settings = canConfigure ? rolePanel(space, reload) : null;
+      const needsRoles = ['writer', 'reviewer'].some(
+        (role) => !space.roles.some((g) => g.role === role && !g.stale),
       );
-      if (!rows.length) list.append(el('p', queue ? '当前没有待处理报告。' : '项目中还没有报告。'));
-      for (const r of rows) list.append(group('row', link(r.title, '#/r/' + code(r.id)), badge(r.state)));
-      view.append(list, review.materials(space), ai.knowledge(space), learning.learnings(space));
-    } else view.append(el('p', '报告空间尚未开启。'));
-    if (space.allowedActions.includes('configure')) view.append(rolePanel(space, reload));
-    if (space.allowedActions.includes('create')) view.append(createPanel(space));
+      if (settings && needsRoles) tools.append(settings);
+      tools.append(review.materials(space), ai.knowledge(space), learning.learnings(space));
+      if (settings && !needsRoles) tools.append(settings);
+      view.append(group('dr-hub-grid', primary, tools));
+    } else if (canConfigure) view.append(rolePanel(space, reload));
+    else view.append(el('p', '报告空间尚未开启，请联系项目管理员。', 'panel dr-empty'));
     main.replaceChildren(view);
   }
   async function projects(ticket) {
@@ -335,41 +377,82 @@
     if (ticket !== navigation) return;
     if (!auth.authRequired) throw Object.assign(new Error(), { code: 'auth_required_off' });
     const uid = auth.user.id;
-    const list = group('panel', el('h2', '我的项目'));
+    const list = group('panel dr-list', el('h2', '我的项目'));
     const mine = all.filter((p) => p.ownerId === uid || p.members?.some((m) => m.userId === uid));
-    if (!mine.length) list.append(el('p', '请先在工作台创建或加入一个项目。'));
-    for (const p of mine) list.append(group('row', link(p.name, '#/p/' + code(p.id))));
-    const create = el('details', undefined, 'panel');
+    if (!mine.length)
+      list.append(el('p', '还没有项目。新建一个项目，或请项目管理员邀请你加入。', 'dr-empty'));
+    for (const p of mine)
+      list.append(
+        group(
+          'dr-list-row',
+          link(p.name, '#/p/' + code(p.id)),
+          el('small', p.ownerId === uid ? '项目管理员' : '项目成员'),
+        ),
+      );
+    const create = el('details', undefined, 'panel dr-create');
     create.append(el('summary', '新建项目'));
     const name = field('text', '项目名称');
-    name.placeholder = '项目名称';
+    name.placeholder = '例如：流域监测季度报告';
     name.maxLength = 100;
+    const nameLabel = el('label', '项目名称', 'dr-field');
+    nameLabel.append(name);
     const members = el('fieldset');
     members.append(el('legend', '加入项目的成员'));
+    const memberHint = el('p', '正在读取成员列表…', 'dr-hint');
+    memberHint.setAttribute('role', 'status');
+    const search = field('search', '搜索成员');
+    search.placeholder = '按姓名或账号搜索';
+    search.hidden = true;
+    const options = group('dr-member-options');
+    const noMatch = el('p', '没有匹配的成员。', 'dr-hint');
+    noMatch.hidden = true;
+    members.append(memberHint, search, options, noMatch);
     const selection = new Map();
-    let loaded = false;
+    search.oninput = () => {
+      const query = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const option of options.children) {
+        option.hidden = !option.dataset.search.includes(query);
+        if (!option.hidden) matches++;
+      }
+      noMatch.hidden = matches > 0;
+    };
+    let loaded = false,
+      loading = false;
     create.ontoggle = async () => {
-      if (!create.open || loaded) return;
+      if (!create.open || loaded || loading) return;
+      loading = true;
+      if (document.activeElement === create.querySelector('summary')) name.focus();
+      memberHint.textContent = '正在读取成员列表…';
       try {
         const users = await api('/api/users');
         for (const u of users.filter((u) => u.id !== uid)) {
           const n = field('checkbox', '项目成员 ' + (u.chineseName || u.loginName));
-          members.append(label(u.chineseName || u.loginName, n));
+          const option = label(u.chineseName || u.loginName, n);
+          option.dataset.search = [u.chineseName, u.loginName].filter(Boolean).join(' ').toLowerCase();
+          options.append(option);
           selection.set(u.id, n);
         }
         loaded = true;
+        search.hidden = selection.size === 0;
+        memberHint.textContent = selection.size
+          ? '可选。创建后，在空间设置中为成员分配编写或校审角色。'
+          : '暂无可添加的成员，可以稍后添加。';
       } catch (e) {
+        memberHint.textContent = '无法读取成员。请关闭再展开重试。';
         showError(e);
+      } finally {
+        loading = false;
       }
     };
     create.append(
-      name,
+      nameLabel,
       members,
       button(
         '创建项目',
         async () => {
           if (!name.value.trim()) throw new Error('请输入项目名称。');
-          const id = 'doc-' + crypto.randomUUID();
+          const id = 'doc-' + newUUID();
           await api('/api/projects', 'POST', {
             id,
             name: name.value.trim(),
@@ -383,7 +466,14 @@
         'primary',
       ),
     );
-    main.replaceChildren(group('hub', el('h1', '报告空间'), list, create));
+    main.replaceChildren(
+      group(
+        'hub',
+        group('dr-heading', el('h1', '报告空间'), el('p', '按项目组织资料，协作编写、校审和发布报告。')),
+        create,
+        list,
+      ),
+    );
   }
   async function workspace(id, ticket) {
     const path = reportPath(id);
@@ -636,7 +726,7 @@
             }),
           );
       }
-      const top = group('row', badge(data.report.state));
+      const top = group('row dr-report-meta', badge(data.report.state));
       const names = new Map(space.members.map((m) => [m.userId, m.name]));
       for (const [role, name] of [
         ['writer', '编写'],
@@ -659,7 +749,7 @@
           ),
         );
       if (data.allowedActions.includes('submit')) {
-        const key = crypto.randomUUID();
+        const key = newUUID();
         top.append(
           button(
             '送审',
@@ -673,7 +763,17 @@
         );
       }
       $('crumb').replaceChildren(link(space.name, '#/p/' + code(space.projectId)));
-      const editor = group('panel', heading, group('row', status), body, controls, conflict, preview);
+      status.setAttribute('role', 'status');
+      const editor = group(
+        'panel dr-editor',
+        group('dr-editor-bar', el('h2', '章节正文'), status),
+        heading,
+        body,
+        controls,
+        conflict,
+        preview,
+      );
+
       const reviewControls = review.controls(data, space, updateWorkspace);
       main.replaceChildren(
         el(
@@ -692,6 +792,7 @@
           editor,
           group(
             'review-drawer',
+            el('h2', '协作与资料', 'dr-drawer-title'),
             ai.suggestions(data, space, section, save, async () => {
               data = await api(path);
               render();
