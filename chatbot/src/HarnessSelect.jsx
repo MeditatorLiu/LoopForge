@@ -24,6 +24,9 @@ export default function HarnessSelect({
   ariaLabel,
   className = "",
   searchable,
+  skipTranslation,
+  searchLabel = "搜索选项",
+  emptyLabel = "没有匹配的选项",
   placeholder = "请选择",
 }) {
   const trigger = useRef(null);
@@ -146,6 +149,7 @@ export default function HarnessSelect({
         ? createPortal(
             <div
               ref={panel}
+              data-i18n-skip={skipTranslation ? "" : undefined}
               id={identity}
               className="harness-select-panel"
               role="listbox"
@@ -163,8 +167,8 @@ export default function HarnessSelect({
                   <input
                     ref={search}
                     type="search"
-                    aria-label="搜索选项"
-                    placeholder="搜索…"
+                    aria-label={searchLabel}
+                    placeholder={skipTranslation ? searchLabel : "搜索…"}
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                   />
@@ -192,7 +196,7 @@ export default function HarnessSelect({
                     </button>
                   );
                 })}
-                {!visible.length ? <div className="harness-select-empty">没有匹配的选项</div> : null}
+                {!visible.length ? <div className="harness-select-empty">{emptyLabel}</div> : null}
               </div>
             </div>,
             document.body,
