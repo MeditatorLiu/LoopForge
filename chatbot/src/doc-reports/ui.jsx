@@ -8,15 +8,15 @@ export const useT = () => useShell().t;
 export function useResource(load, deps) {
   const [count, setCount] = useState(0);
   const [result, set] = useState({});
+  const key=JSON.stringify(deps);
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    set({});
-    Promise.resolve().then(() => load(controller.signal)).then(value => active && set({value}),
-      error => active && set({error}));
+    Promise.resolve().then(() => load(controller.signal)).then(value => active && set({value,key}),
+      error => active && set({error,key}));
     return () => {active = false; controller.abort();};
   }, [...deps, count]);
-  return {...result, retry: () => setCount(n => n + 1)};
+  return {...(result.key===key?result:{}), retry: () => setCount(n => n + 1)};
 }
 export function Loading({resource}) {
   const t = useT();

@@ -5,6 +5,7 @@ import {useResource,useT,useShell,Action,Tabs,SafeHTML,Loading} from './ui';
 import {useEditor} from './useEditor';
 import {TeamPicker} from './Project';
 import {Knowledge,Materials,Learnings} from './Panels';
+import {Versions} from './Versions';
 import {Comments,Review} from './Review';
 import {Suggestions} from './Suggestions';
 
@@ -41,7 +42,7 @@ function Workbench({initial,route}){
     <Editor key={section.sectionId+':'+epoch} {...{editor,path,section,editable,data,mutate}} saved={updated=>D(old=>({...old,sections:old.sections.map(s=>s.sectionId===updated.sectionId?updated:s)}))}/>
     <aside><Tabs items={labels} value={tab} change={v=>{T(v);V(old=>old.includes(v)?old:[...old,v]);}}/>
       {seen.map(key=><div hidden={tab!==key} key={key}>
-        {key==='comments'?<Comments {...props} sync={sync}/>:key==='materials'?<Materials {...props}/>:key==='knowledge'?<Knowledge {...props}/>:key==='learnings'?<Learnings {...props}/>:key==='ai'?<Suggestions {...props} active={tab===key}/>:null}
+        {key==='versions'?<Versions data={data}/>:key==='comments'?<Comments {...props} sync={sync}/>:key==='materials'?<Materials {...props}/>:key==='knowledge'?<Knowledge {...props}/>:key==='learnings'?<Learnings {...props}/>:key==='ai'?<Suggestions {...props} active={tab===key}/>:null}
       </div>)}</aside></div></>;
 }
 function Metadata({data,space,mutate}){

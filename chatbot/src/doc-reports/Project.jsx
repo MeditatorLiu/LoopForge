@@ -35,7 +35,7 @@ function NewProject() {
   const [name,setName]=useState(''),[search,setSearch]=useState(''),[ids,setIds]=useState([]);
   return <section><h3>{t('创建项目','Create project')}</h3>
     <label>{t('项目名称','Project name')}<input value={name} onChange={e=>setName(e.target.value)} maxLength={100}/></label>
-    <label>{t('搜索成员','Find members')}<input value={search} onChange={e=>setSearch(e.target.value)}/></label>
+    <label>{t('搜索成员','Find members')}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
     {users.value ? users.value.filter(u=>u.id!==shell.user().id && [u.loginName,u.chineseName].join(' ').toLowerCase().includes(search.toLowerCase())).map(u=><Check key={u.id} name={t('项目成员 ','Project member ')+(u.chineseName||u.loginName)} checked={ids.includes(u.id)} change={()=>setIds(toggle(ids,u.id))}/>):<Loading resource={users}/>}
     <Action primary disabled={!name.trim()} onClick={async()=>{
       const id='doc-'+newUUID();

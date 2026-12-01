@@ -1,4 +1,4 @@
-import React,{useRef,useState} from 'react';
+import React,{useRef,useState,useEffect} from 'react';
 import {api,spacePath} from './http';
 import {useT,useShell,useResource,Action,Loading,Select} from './ui';
 import {Check,toggle} from './Project';
@@ -45,7 +45,8 @@ export function Knowledge({space,data}){
 }
 export function Learnings({space,data,refreshKey=0}){
   const t=useT(),path=spacePath(space.projectId),rid=data?.report.id,can=space.allowedActions.includes('learning_decision');
-  const rows=useResource(()=>api(path+'/learnings?includePlatform=1'+(rid?'&reportId='+encodeURIComponent(rid):'')),[path,rid,refreshKey]);
+  const rows=useResource(()=>api(path+'/learnings?includePlatform=1'+(rid?'&reportId='+encodeURIComponent(rid):'')),[path,rid]);
+  useEffect(()=>{if(refreshKey)rows.retry();},[refreshKey]);
   const reports=useResource(()=>can?api(path+'/reports'):[],[path,can]);
   return <section><h3>{rid?t('经验与技能','Experience and skills'):t('项目经验与技能','Project experience and skills')}</h3>
     {!rows.value?<Loading resource={rows}/>:!rows.value.length?t('暂无经验或技能。','No experience or skills yet.'):rows.value.map(r=>
@@ -59,7 +60,7 @@ function Learning({row:r,space,reports,refresh}){
   }
   const proposed=r.status==='proposed',manage=space.projectId===r.projectId && allowed.includes('learning_decision') && (r.scope!=='platform'||platform) && ((proposed&&edit)||r.status==='approved');
   return <div className="dr-card"><h4>{r.title}</h4><small>{r.kind==='skill'?t('技能','Skill'):t('经验','Experience')} · {({approved:t('已启用','Approved'),proposed:t('待审批','Proposed'),retired:t('已停用','Retired'),rejected:t('已拒绝','Rejected')})[r.status]} · {({report:t('指定报告','Report'),project:t('整个项目','Project'),platform:t('全平台','Platform')})[r.scope]} · {t('第 ','v')}{r.version}{t(' 版','')}</small>
-    <p>{r.body}</p><p>{r.rationale}</p><small>{r.evidenceRefs?.join('、')}</small>{origin&&<p>{t('来源报告 · ','Source report · ')}{origin.title}{origin.state==='archived'&&t('（已归档）',' (archived)')}</p>}
+    <p>{r.body}</p><p>{r.rationale}</p><small>{t('依据 ','Evidence ')}{r.evidenceRefs?.join('、')}</small>{origin&&<p>{t('来源报告 · ','Source report · ')}{origin.title}{origin.state==='archived'&&t('（已归档）',' (archived)')}</p>}
     {r.retireHint&&<p>{r.retireHint}</p>}{r.reviewNote&&<p>{r.reviewNote}</p>}
     {manage&&<details><summary>{proposed?t('审批候选','Review candidate'):t('管理已启用版本','Manage approved version')}</summary>
       {edit&&<>{[['title',t('沉淀标题','Title')],['description',t('沉淀说明','Description')],['body',t('可复用正文','Reusable content')]].map(([key,name])=><label key={key}>{name}<textarea value={form[key]} onChange={e=>F({...form,[key]:e.target.value})}/></label>)}
