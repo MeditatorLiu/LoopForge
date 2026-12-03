@@ -361,6 +361,9 @@ func (e *Engine) PrepareNodeWorkspace(ctx context.Context, run domain.Run, env *
 // HandleWorkspaceTerminal uses exactly the same environment and preparation
 // contract as LOOP execution. The pool owns the PTY, the Engine owns the sandbox.
 func (e *Engine) HandleWorkspaceTerminal(ctx context.Context, id string, pool *runtime.TerminalPool, scope string, req domain.WorkspaceTerminalRequest, actorID int64) (runtime.TerminalResult, error) {
+	if err := e.checkGenericRunControl(id); err != nil {
+		return runtime.TerminalResult{}, err
+	}
 	if req.Operation == "open" {
 		if err := e.RestoreConversationWorkspaceIfNeeded(ctx, id); err != nil {
 			return runtime.TerminalResult{}, err
@@ -396,6 +399,9 @@ func (e *Engine) WorkspaceTerminalGitCredentials(ctx context.Context, run domain
 // without them every succeeded preparation step looks pending and the
 // readiness check would be skipped as if there were nothing to prepare.
 func (e *Engine) HandlePreparedWorkspaceTerminal(ctx context.Context, run domain.Run, pool *runtime.TerminalPool, scope string, req domain.WorkspaceTerminalRequest, credentials runtime.TerminalGitCredentials) (runtime.TerminalResult, error) {
+	if run.WorkflowSnapshot.ReportContext != nil {
+		return runtime.TerminalResult{}, ErrReportRunManaged
+	}
 	id := run.ID
 	if req.Operation != "open" {
 		return pool.HandleSandbox(ctx, nil, scope, req, nil)

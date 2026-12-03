@@ -2173,10 +2173,35 @@ func sortSliceStable[T any](values []T, less func(a, b T) bool) {
 	}
 }
 
+// Invalidate any already-authorized continuation before changing its report
+// input. A continuation which won the race makes the section write roll back.
+func (r *RunsRepo) advanceReportRevision(tx *gorm.DB, run domain.Run) error {
+	res := tx.Model(&runRow{}).Where("id=? AND revision=?", run.ID, run.Revision).UpdateColumn("revision", gorm.Expr("revision + 1"))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return drError(409, "report_run_managed")
+	}
+	return nil
+}
+
 // PutRunAtRevision fences a chat-card decision against concurrent API/worker
 // writes. Control flags are cleared in the same guarded transaction.
 func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 	v.UpdatedAt = time.Now().UTC()
 	v.Revision++
 	return r.writeRun(v, revision)
+}
+
+// RunReportID looks up only the report binding from the immutable run snapshot.
+// Control checks must propagate storage failures before changing run state.
+func (r *RunsRepo) RunReportID(id string) (string, error) {
+	expr := "JSON_EXTRACT(snapshot, '$.reportContext.reportId')"
+	if r.isMySQL() {
+		expr = "JSON_UNQUOTE(" + expr + ")"
+	}
+	var result struct{ ReportID string }
+	err := r.DB.Table("runs").Select("COALESCE("+expr+", '') AS report_id").Where("id = ?", id).Scan(&result).Error
+	return result.ReportID, err
 }

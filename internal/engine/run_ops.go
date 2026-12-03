@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/repo"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"sort"
@@ -26,6 +27,12 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 	}
 	var err error
 	if len(expected) > 0 {
+		if edits := expected[0].reportEdits; edits != nil {
+			path := fmt.Sprintf("handoff/draft-after-human-%d.json", edits.Sequence)
+			appendArtifact(&r, "report-context", edits.Sequence, path, path, "application/json", edits.Baseline)
+			const notes = "handoff/human-edits.md"
+			appendArtifact(&r, "report-context", edits.Sequence, notes, notes, "text/markdown", []byte(edits.Changes))
+		}
 		err = e.repo.PutRunAtRevision(r, r.Revision)
 	} else {
 		err = e.repo.PutRun(r)
@@ -49,6 +56,12 @@ func (e *Engine) persistControlDecision(runID string, r domain.Run, expected ...
 }
 
 func (e *Engine) Cancel(runID string) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.cancelInternal(runID)
+}
+func (e *Engine) cancelInternal(runID string) error {
 	cancelled, err := e.repo.CancelQueuedRun(runID)
 	if err != nil {
 		return err
@@ -112,6 +125,12 @@ func (e *Engine) Cancel(runID string) error {
 // its workspace. The worker settles at a human decision point where an
 // operator can add context and continue the interrupted node.
 func (e *Engine) Pause(runID string) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.pauseInternal(runID)
+}
+func (e *Engine) pauseInternal(runID string) error {
 	r, err := e.repo.RequestRunPause(runID)
 	if err != nil {
 		return err
@@ -143,6 +162,12 @@ func (e *Engine) Pause(runID string) error {
 }
 
 func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.approveInternal(runID, nodeID, humanContext, expected...)
+}
+func (e *Engine) approveInternal(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -189,6 +214,9 @@ func (e *Engine) Approve(runID, nodeID, humanContext string, expected ...NodeExp
 // mid-execution and retrying from scratch won't help (e.g. an environment
 // problem) — hard scripts can otherwise stall a run forever.
 func (e *Engine) Pass(runID, nodeID, humanContext string, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
 	if err := e.pass(runID, nodeID, humanContext, expected...); err != nil {
 		return err
 	}
@@ -274,6 +302,13 @@ func (e *Engine) pass(runID, nodeID, humanContext string, expected ...NodeExpect
 }
 
 func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.rejectInternal(runID, req, expected...)
+}
+
+func (e *Engine) rejectInternal(runID string, req domain.RejectRequest, expected ...NodeExpectation) error {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -311,10 +346,39 @@ func (e *Engine) Reject(runID string, req domain.RejectRequest, expected ...Node
 	if r.Nodes[target] == nil {
 		return fmt.Errorf("reject target not found")
 	}
+	// A writer can resolve a stale draft on the last automatic review rework.
+	// Only an authorized report merge carries a handoff back to draft itself.
+	manualMerge := wf.ReportContext != nil && req.NodeID == "draft" && target == "draft" && len(expected) > 0 && expected[0].reportEdits != nil
 	for _, n := range wf.Nodes {
-		if n.ID == req.NodeID && n.MaxReworks > 0 && r.Nodes[target].ReworkCount >= n.MaxReworks {
+		if !manualMerge && n.ID == req.NodeID && n.MaxReworks > 0 && r.Nodes[target].ReworkCount >= n.MaxReworks {
 			return fmt.Errorf("rework limit reached")
 		}
+	}
+	if ref := wf.ReportContext; ref != nil && req.NodeID == "review" && target == "draft" {
+		if n := r.Nodes["review"]; n != nil && n.GateResult != nil {
+			data, err := json.Marshal(n.GateResult)
+			if err != nil {
+				return err
+			}
+			base, err := e.repo.ReportReworkHandoff(context.Background(), r)
+			if err != nil {
+				return err
+			}
+			basePath := fmt.Sprintf("handoff/draft-after-review-%d.json", n.Attempt)
+			appendArtifact(&r, "report-context", n.Attempt, basePath, basePath, "application/json", base)
+			name := fmt.Sprintf("review-feedback/attempt-%d.json", n.Attempt)
+			appendArtifact(&r, "report-context", n.Attempt, name, name, "application/json", data)
+		}
+	}
+	if (len(expected) == 0 || expected[0].reportEdits == nil) && r.WorkflowSnapshot.ReportContext != nil && req.NodeID != "review" && target == "draft" && r.Nodes["draft"] != nil && r.Nodes["draft"].Status == "succeeded" {
+		base, err := e.repo.ReportReworkHandoff(context.Background(), r)
+		if err != nil {
+			return err
+		}
+		path := fmt.Sprintf("handoff/draft-after-%s-%d.json", req.NodeID, r.Nodes[req.NodeID].Attempt)
+		appendArtifact(&r, "report-context", r.Nodes[req.NodeID].Attempt, path, path, "application/json", base)
+		note := fmt.Sprintf("human-feedback/%s-%d.txt", req.NodeID, r.Nodes[req.NodeID].Attempt)
+		appendArtifact(&r, "report-context", r.Nodes[req.NodeID].Attempt, note, note, "text/plain", []byte(req.Reason))
 	}
 	reset := descendants(wf, target)
 	reset[target] = true
@@ -367,6 +431,12 @@ func (e *Engine) Retry(runID, nodeID, reason, humanContext string, expected ...N
 
 // RetryContext reuses the caller's workspace lease while restoring a reclaimed run.
 func (e *Engine) RetryContext(ctx context.Context, runID, nodeID, reason, humanContext string, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.retryAuthorized(ctx, runID, nodeID, reason, humanContext, expected...)
+}
+func (e *Engine) retryAuthorized(ctx context.Context, runID, nodeID, reason, humanContext string, expected ...NodeExpectation) error {
 	if err := e.retryContext(ctx, runID, nodeID, reason, humanContext, "", expected...); err != nil {
 		return err
 	}
@@ -657,6 +727,12 @@ func (e *Engine) ResumePaused(runID, humanContext string, expected ...NodeExpect
 
 // ResumePausedContext retains workspace ownership while restoring a paused LOOP.
 func (e *Engine) ResumePausedContext(ctx context.Context, runID, humanContext string, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
+	return e.resumeAuthorized(ctx, runID, humanContext, expected...)
+}
+func (e *Engine) resumeAuthorized(ctx context.Context, runID, humanContext string, expected ...NodeExpectation) error {
 	r, ok := e.repo.RunState(runID)
 	if !ok {
 		return fmt.Errorf("run not found")
@@ -852,6 +928,9 @@ func (e *Engine) resumePaused(runID, humanContext string, expected ...NodeExpect
 // published LOOP. Completed nodes with the same ID keep their outcomes, new
 // nodes start pending, and the already materialised sandbox stays frozen.
 func (e *Engine) RefreshRunSOP(runID string) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -962,6 +1041,9 @@ func markRunRelationsRunning(st *repo.Store, r domain.Run) {
 }
 
 func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation) error {
+	if err := e.checkGenericRunControl(runID); err != nil {
+		return err
+	}
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	r, ok := e.repo.RunState(runID)
@@ -998,7 +1080,7 @@ func (e *Engine) DeclineRetry(runID, nodeID string, expected ...NodeExpectation)
 }
 
 func overlayLatestNodeBindings(st *repo.Store, r *domain.Run, nodeIDs map[string]bool) {
-	if st == nil || r == nil || len(nodeIDs) == 0 {
+	if st == nil || r == nil || r.WorkflowSnapshot.ReportContext != nil || len(nodeIDs) == 0 {
 		return
 	}
 	latest, ok := latestWorkflowDefinition(st, r.WorkflowID)

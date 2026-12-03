@@ -17,7 +17,7 @@ var reportTransitions = []string{"submit", "withdraw", "claim", "unclaim", "comp
 
 func isReportTransition(action string) bool { return slices.Contains(reportTransitions, action) }
 func (w *reportWorkspace) loadRound() error {
-	if w.report.LatestRevisionID == "" {
+	if w.report.LatestRevisionID == "" || w.pipeline != nil {
 		return nil
 	}
 	return w.tx.Where("report_id=?", w.report.ID).Order("round DESC").Take(&w.round).Error
@@ -210,6 +210,10 @@ func (w *reportWorkspace) release(q DocReportRequest) error {
 		bump = "minor"
 	}
 	release := docReportRelease{ID: drID("rel"), ProjectID: w.project.ID, ReportID: w.report.ID, Title: snap.Title, Writers: snap.Writers, Reviewers: snap.Reviewers, Major: major, Minor: minor, Label: docreport.FormatReleaseLabel(major, minor), Bump: bump, SourceRevisionID: q.ExpectedRevisionID, ContentHash: snap.Hash, ReleasedBy: w.actor.ID, Note: q.Note, ReleasedOverReturn: returned, OpenCommentsAtRelease: open}
+	if w.pipeline != nil {
+		release.PipelineRunID = w.pipeline.RunID
+		release.SignoffNote = q.Note
+	}
 	if err = w.tx.Create(&release).Error; err != nil {
 		return err
 	}
@@ -237,6 +241,16 @@ func (w *reportWorkspace) blobContent(hash string) (reportContent, error) {
 	}
 	return content, nil
 }
+func (w *reportWorkspace) startDraftFromRelease(id string) error {
+	if err := w.seed(id); err != nil {
+		return err
+	}
+	w.report.State = "drafting"
+	w.report.StructureVersion++
+	w.report.StateVersion++
+	return nil
+}
+
 func (w *reportWorkspace) seed(id string) error {
 	var release docReportRelease
 	if err := w.tx.Where("id=? AND project_id=?", id, w.project.ID).Take(&release).Error; err != nil {

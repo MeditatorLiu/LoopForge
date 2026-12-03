@@ -94,12 +94,13 @@ type ProviderCredential struct {
 }
 
 type InvocationOptions struct {
-	RunID           string
-	NodeID          string
-	ResumeSessionID string
-	GateResultPath  string
-	Repositories    []domain.RepositoryContext
-	RunnerLogin     bool
+	ReportInvocation func(context.Context, string, string, EventSink) (string, error) `json:"-"`
+	RunID            string
+	NodeID           string
+	ResumeSessionID  string
+	GateResultPath   string
+	Repositories     []domain.RepositoryContext
+	RunnerLogin      bool
 	// BrowserMCP is resolved on the executing host, never sent to a runner.
 	BrowserMCP *domain.MCPServerDefinition `json:"-"`
 	// DisableBrowser skips automatic browser provisioning for this invocation.
@@ -112,8 +113,8 @@ type InvocationOptions struct {
 type CommandSpec struct {
 	// WorkingDir and OwnProcessGroup are used by durable conversation processes.
 	// The cwd is mounted at the same absolute path in host and Docker modes.
-	WorkingDir         string
-	OwnProcessGroup    bool
+	WorkingDir      string
+	OwnProcessGroup bool
 	// NetworkIsolated runs this single command in an ephemeral `--network none`
 	// Docker container mounted to the run workspace (no outbound network).
 	// Non-Docker and privileged sandboxes fail closed.

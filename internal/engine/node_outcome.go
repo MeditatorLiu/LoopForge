@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -111,7 +112,7 @@ func (e *Engine) nodeFailedAt(runID string, node domain.WorkflowNode, attempt, g
 			rejectFrom.Status = "failed"
 		}
 		req := domain.RejectRequest{NodeID: node.ID, TargetID: node.RejectTo, Reason: "节点失败自动打回：" + err.Error()}
-		if rejectErr := e.Reject(runID, req, rejectFrom); rejectErr != nil {
+		if rejectErr := e.rejectInternal(runID, req, rejectFrom); rejectErr != nil {
 			log.Printf("automatically reject run %s node %s: %v", runID, node.ID, rejectErr)
 		}
 	}
@@ -410,7 +411,11 @@ func (e *Engine) finishAt(id string, generation int, status, msg string) {
 		return
 	}
 	// Resolving MRs calls Gongfeng, so it runs outside the run state lock.
-	if delivered != nil {
+	if delivered != nil && delivered.WorkflowSnapshot.ReportContext != nil {
+		if err := e.repo.CompleteReportDelivery(context.Background(), *delivered); err != nil {
+			log.Printf("report delivery %s: %v", id, err)
+		}
+	} else if delivered != nil {
 		_ = e.repo.MarkIssueDeliveredFromSOPMRs(delivered.ExecutionContext.IssueID, e.deliveryMRsFromRun(*delivered), deliveredAt)
 	}
 	// Failed runs can be retried in the same workspace. Successful and

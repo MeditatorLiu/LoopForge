@@ -47,7 +47,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await button(author, '送审').click();
     await expect(author.getByText(/送审版本 rev-/)).toBeVisible();
     await checker.goto(hubURL);
-    await checker.getByRole('tab',{name:'待我处理'}).click();
+    await checker.getByRole('tab',{name:'待我决定'}).click();
     await link(checker, title).click();
     await button(checker, '认领校审').click();
     await expect(checker.getByLabel('章节正文')).toBeEditable();
@@ -93,10 +93,11 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
       await button(admin, '保存分工').click();
       await expect(admin.locator('.dr-row').filter({has:grant}).getByText('已保存')).toBeVisible();
     }
-    await admin.getByRole('tab',{name:'资料',exact:true}).click();
+    await admin.getByRole('tab',{name:'项目上下文',exact:true}).click();
     await upload('采样记录.txt');
     await upload('交接记录.txt');
-    await admin.getByRole('tab',{name:'报告',exact:true}).click();
+    await admin.getByRole('tab',{name:'报告任务',exact:true}).click();
+    await admin.getByRole('button',{name:'手动创建报告',exact:true}).click();
     await admin.getByLabel('报告标题').fill(title);
     await choose(admin, '报告模板', '空白报告');
     await admin.getByLabel('编写人 ' + writer.name, { exact: true }).check();
@@ -133,7 +134,7 @@ test('three people deliver two water report releases and approve a v1.1 retrospe
     await button(author, '以此版本开启下一版草稿').click();
     await expect(body).toHaveValue(reviewed);
     await admin.goto(hubURL);
-    await admin.getByRole('tab',{name:'资料',exact:true}).click();
+    await admin.getByRole('tab',{name:'项目上下文',exact:true}).click();
     await upload('补测交接单.txt');
     await submitAndClaim(hubURL);
     const feedback = '请单列中游补测份数、签收累计及补测单出处。';

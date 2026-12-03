@@ -72,13 +72,13 @@ func (w *reportWorkspace) freeze(kind, reviewID, note, originalHash string) (*do
 	var snapshot reportContent
 	nonempty := false
 	for _, s := range sections {
-		if strings.TrimSpace(s.Heading) == "" {
+		if kind != "edit" && strings.TrimSpace(s.Heading) == "" {
 			return nil, drError(409, "empty_heading")
 		}
 		nonempty = nonempty || strings.TrimSpace(s.Body) != ""
 		snapshot.Sections = append(snapshot.Sections, domain.DocReportSectionContent{ID: s.SectionID, Heading: s.Heading, Body: s.Body})
 	}
-	if !nonempty {
+	if !nonempty && kind != "edit" {
 		return nil, drError(409, "empty_submission")
 	}
 	snapshot.Sources, err = w.citationSources(snapshot.Sections)

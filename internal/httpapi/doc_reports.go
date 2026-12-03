@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"os"
@@ -25,13 +26,30 @@ type docReportsHandlers struct {
 func registerDocReportRoutes(g *gin.Engine, h *docReportsHandlers) {
 	space := g.Group("/api/doc-report-spaces/:projectId")
 	space.GET("", h.handle("space"))
+	space.GET("/ai-readiness", h.handle("ai_readiness"))
+	space.GET("/ai-config", h.handle("ai_config"))
+	space.PUT("/ai-config", h.handle("save_ai_config"))
 	space.PUT("", h.handle("configure"))
 	space.PUT("/roles/:userId", h.handle("roles"))
 	space.GET("/reports", h.handle("list"))
+	space.GET("/decisions", h.handle("pipeline_decisions"))
 	space.GET("/queue", h.handle("queue"))
 	space.POST("/reports", h.handle("create"))
+	space.POST("/tasks", h.handle("new_task"))
 	report := g.Group("/api/doc-reports/:id")
 	report.GET("", h.handle("get"))
+	report.GET("/live", h.handle("live"))
+	report.GET("/pipeline", h.handle("pipeline"))
+	report.POST("/pipeline", h.handle("pipeline_convert"))
+	report.POST("/pipeline/context", h.handle("pipeline_context"))
+	report.POST("/pipeline/retry-signoff", h.handle("pipeline_retry_signoff"))
+	report.POST("/pipeline/start", h.handle("pipeline_start"))
+	for _, action := range []string{"pause", "resume", "cancel", "retry", "decide"} {
+		report.POST("/pipeline/"+action, h.handle("pipeline_"+action))
+	}
+	report.POST("/actions/sign", h.handle("pipeline_sign"))
+	report.GET("/context-snapshots", h.handle("context_snapshots"))
+	report.GET("/context-snapshots/:ref", h.handle("context_snapshots"))
 	report.PATCH("", h.handle("patch"))
 	report.PUT("/sections/:sid", h.handle("section"))
 	report.POST("/sections", h.handle("add"))
@@ -171,7 +189,45 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 			h.launchReportAI(c, stored, actor, op, q)
 			return
 		}
-		result, err := h.repo.DocReportOperation(c.Request.Context(), actor, op, q)
+		if op == "live" {
+			h.reportLive(c, actor, q)
+			return
+		}
+		var result any
+		var err error
+		if op == "pipeline_start" {
+			result, err = h.startReport(c.Request.Context(), actor, q)
+		} else {
+			result, err = h.repo.DocReportOperation(c.Request.Context(), actor, op, q)
+		}
+		if err == nil && op == "pipeline_retry_signoff" {
+			if h.engine == nil {
+				err = &repo.DocReportError{Status: 503, Code: "engine_unavailable"}
+			} else {
+				err = h.engine.SettleReportSignoff(c.Request.Context(), result.(repo.ReportSignoffWork))
+			}
+			if err == nil {
+				result, err = h.repo.DocReportOperation(c.Request.Context(), actor, "pipeline", q)
+			}
+		}
+		if err == nil && (op == "pipeline_context" || op == "pipeline_convert") {
+			if ticket, reserved := result.(repo.ReportDispatch); reserved {
+				result, err = h.dispatchReport(c.Request.Context(), actor, q, ticket)
+				if err == nil {
+					status := http.StatusOK
+					if op == "pipeline_convert" {
+						status = http.StatusCreated
+					}
+					err = h.repo.CompletePipelineReceipt(context.WithoutCancel(c.Request.Context()), actor.ID, q.ReportID+"/"+op, q.IdempotencyKey, status, result)
+				}
+			}
+		}
+		if err == nil && (op == "pipeline_sign" || op == "pipeline_decide" || op == "pipeline_pause" || op == "pipeline_resume" || op == "pipeline_retry" || op == "pipeline_cancel") {
+			result, err = h.finishReportControl(c, actor, q, op, result)
+		}
+		if err == nil && op == "new_task" && q.ReportPipelineRequest != nil && q.Start {
+			result, err = h.startCreatedTask(c.Request.Context(), actor, q, result)
+		}
 		if err != nil {
 			reportError(c, err)
 			return
@@ -224,7 +280,7 @@ func (h *docReportsHandlers) handle(op string) gin.HandlerFunc {
 			return
 		}
 		status := 200
-		if op == "create" {
+		if op == "create" || op == "new_task" || op == "pipeline_convert" {
 			status = 201
 		}
 		c.JSON(status, result)

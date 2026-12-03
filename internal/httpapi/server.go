@@ -70,6 +70,7 @@ func (d deps) getAuthClient() *auth.Client {
 // 领域 handler 一律以指针持有：deps 是共享指针，schedule 服务装配后
 // 对所有领域可见；需要跨领域协作的领域（issues → tasks/stream）显式注入。
 type Server struct {
+	testRelay bool
 	*deps
 	auth            *authHandlers // auth.go
 	github          *githubHandlers
@@ -240,6 +241,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		c.JSON(http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 	})
 	g.Use(logging(), securityHeaders(), cors(), gzipMaybe())
+	api.testRelay = registerReportRelay(g, d)
 	g.Use(api.tokens.userAccessAuth())
 	if basicUser != "" && basicPass != "" {
 		g.Use(basicAuth(basicUser, basicPass))
@@ -807,7 +809,11 @@ func serveBindCLIScript(c *gin.Context) {
 }
 
 func (s *Server) health(c *gin.Context) {
-	c.JSON(http.StatusOK, map[string]any{"status": "ok", "role": "api", "pid": os.Getpid()})
+	out := gin.H{"status": "ok", "role": "api", "pid": os.Getpid()}
+	if s.testRelay {
+		out["testRelay"] = true
+	}
+	c.JSON(200, out)
 }
 
 func (s *Server) capabilities(c *gin.Context) {

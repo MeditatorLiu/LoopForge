@@ -1,6 +1,8 @@
 package repo
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,17 +19,20 @@ type reportContent struct {
 }
 
 type DocReportSnapshot struct {
-	Sources    map[string][]docreport.Source    `json:"sources,omitempty"`
-	ProjectID  string                           `json:"projectId"`
-	Title      string                           `json:"title"`
-	Label      string                           `json:"label"`
-	Hash       string                           `json:"contentHash"`
-	RevisionID string                           `json:"revisionId"`
-	Released   bool                             `json:"released"`
-	CreatedAt  time.Time                        `json:"createdAt"`
-	Writers    string                           `json:"writers"`
-	Reviewers  string                           `json:"reviewers"`
-	Sections   []domain.DocReportSectionContent `json:"sections"`
+	PipelineRunID string                           `json:"pipelineRunId,omitempty"`
+	SignoffNote   string                           `json:"signoffNote,omitempty"`
+	Provenance    map[string]any                   `json:"provenance,omitempty"`
+	Sources       map[string][]docreport.Source    `json:"sources,omitempty"`
+	ProjectID     string                           `json:"projectId"`
+	Title         string                           `json:"title"`
+	Label         string                           `json:"label"`
+	Hash          string                           `json:"contentHash"`
+	RevisionID    string                           `json:"revisionId"`
+	Released      bool                             `json:"released"`
+	CreatedAt     time.Time                        `json:"createdAt"`
+	Writers       string                           `json:"writers"`
+	Reviewers     string                           `json:"reviewers"`
+	Sections      []domain.DocReportSectionContent `json:"sections"`
 }
 
 // Preserve participant order and the published display names even after renames.
@@ -93,6 +98,7 @@ func (w *reportWorkspace) snapshot(ref string) (DocReportSnapshot, error) {
 			s.Title = "历史送审稿（原始标题未记录）"
 		}
 		s.RevisionID = r.ID
+		s.Provenance = r.Provenance
 		s.Label = r.Label
 		s.Hash = r.ContentHash
 		s.CreatedAt = r.CreatedAt
@@ -110,6 +116,14 @@ func (w *reportWorkspace) snapshot(ref string) (DocReportSnapshot, error) {
 		s.Title = r.Title
 		s.Writers = r.Writers
 		s.Reviewers = r.Reviewers
+		if r.PipelineRunID != "" {
+			s.PipelineRunID, s.SignoffNote = r.PipelineRunID, r.SignoffNote
+			var source docReportRevision
+			if err := w.tx.Select("provenance_json").Where("id=? AND report_id=? AND project_id=?", r.SourceRevisionID, r.ReportID, r.ProjectID).Take(&source).Error; err != nil {
+				return s, err
+			}
+			s.Provenance = source.Provenance
+		}
 	}
 	content, err := w.blobContent(s.Hash)
 	s.Sections = content.Sections
@@ -134,6 +148,33 @@ func (w *reportWorkspace) readHistory(op string, q DocReportRequest) (any, error
 		}
 		if err := db.Session(&gorm.Session{}).Order("round DESC").Find(&rounds).Error; err != nil {
 			return nil, err
+		}
+		ids := map[int64]bool{}
+		for _, r := range revisions {
+			ids[r.AuthorID] = true
+		}
+		for _, r := range releases {
+			ids[r.ReleasedBy] = true
+		}
+		delete(ids, 0)
+		if len(ids) > 0 {
+			var people []struct {
+				ID   int64
+				Name string
+			}
+			if err := w.tx.Model(&userRow{}).Select("id,COALESCE(NULLIF(chinese_name,''),login_name) AS name").Where("id IN ?", slices.Collect(maps.Keys(ids))).Scan(&people).Error; err != nil {
+				return nil, err
+			}
+			names := map[int64]string{}
+			for _, u := range people {
+				names[u.ID] = u.Name
+			}
+			for i := range revisions {
+				revisions[i].AuthorName = names[revisions[i].AuthorID]
+			}
+			for i := range releases {
+				releases[i].ReleasedByName = names[releases[i].ReleasedBy]
+			}
 		}
 		return map[string]any{"revisions": revisions, "releases": releases, "rounds": rounds}, nil
 	case "events":

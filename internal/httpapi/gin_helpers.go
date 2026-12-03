@@ -232,7 +232,7 @@ func gzipMaybe() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if strings.Contains(c.Request.URL.Path, "/stream") || strings.HasPrefix(c.Request.URL.Path, "/api/otel/") || strings.Contains(c.GetHeader("Accept"), "text/event-stream") || knowledgeStreamPath(c.Request.URL.Path) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/doc-reports/") && strings.HasSuffix(c.Request.URL.Path, "/live") || strings.Contains(c.Request.URL.Path, "/stream") || strings.HasPrefix(c.Request.URL.Path, "/api/otel/") || strings.Contains(c.GetHeader("Accept"), "text/event-stream") || knowledgeStreamPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}

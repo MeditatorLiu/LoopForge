@@ -159,6 +159,16 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			Q:         strings.TrimSpace(c.Query("q")),
 			Assignee:  strings.TrimSpace(c.Query("assignee")),
 		})
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		hidden, err := h.hiddenReportIssues(c, ids)
+		if err != nil {
+			reportError(c, err)
+			return
+		}
+		items = slices.DeleteFunc(items, func(v domain.Issue) bool { return hidden[v.ID] })
 		if allowedProjects, restricted := h.visibleProjectIDSet(r); restricted {
 			visible := make([]domain.Issue, 0, len(items))
 			for _, item := range items {
@@ -226,6 +236,9 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		v := req.Issue
+		if !h.checkDerivedIssue(c, v.ID, true) {
+			return
+		}
 		branchesProvided := v.RepositoryBranches != nil
 		existing, found := h.repo.Issue(v.ID)
 		// Only a conversation workspace records which conversation created a
@@ -486,6 +499,9 @@ func (h issuesHandlers) issue(c *gin.Context) {
 	issue, ok := h.repo.Issue(c.Param("id"))
 	if !ok {
 		c.JSON(404, map[string]string{"error": "issue not found"})
+		return
+	}
+	if !h.checkDerivedIssue(c, issue.ID, c.Request.Method != http.MethodGet) {
 		return
 	}
 	route, ok := issueRoutes[c.FullPath()]

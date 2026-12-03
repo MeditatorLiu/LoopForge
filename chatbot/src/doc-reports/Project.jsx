@@ -13,16 +13,26 @@ import {
 } from "./ui";
 import { stateLabel } from "./Review";
 import { Materials, Knowledge, Learnings } from "./Panels";
-async function loadQueue(p, signal) {
+import { TaskComposer } from "./Composer";
+import { AiConfig } from "./AiConfig";
+import { decisions as loadDecisions, nameOf, describeStatus } from "./pipeline";
+import HarnessIcon from "../HarnessIcon";
+export async function loadQueue(p, signal) {
   try {
     const space = await api(spacePath(p.id), "GET", undefined, signal);
-    const queue = space.enabled
-      ? await api(spacePath(p.id) + "/queue", "GET", undefined, signal)
-      : [];
-    return {
-      p,
-      queue,
-    };
+    if (!space.enabled) return { p, queue: [] };
+    const [decisions, queue] = await Promise.all([
+      loadDecisions(p.id, signal),
+      api(spacePath(p.id) + "/queue", "GET", undefined, signal),
+    ]);
+    const reports = new Map();
+    for (const row of decisions)
+      if (row.reportId) reports.set(row.reportId, row);
+    for (const row of queue) {
+      if (!row.pipeline && row.id && !reports.has(row.id))
+        reports.set(row.id, { ...row, reportId: row.id });
+    }
+    return { p, queue: [...reports.values()] };
   } catch (error) {
     return {
       p,
@@ -113,8 +123,8 @@ export function Home() {
             <h3>{t("待我处理", "My queue")}</h3>
             {projectsWithQueues.flatMap(({ queue = [], p }) =>
               queue.map((r) => (
-                <p key={r.id}>
-                  <a href={reportRoute(r.id)}>{r.title}</a> · {p.name}
+                <p key={r.reportId}>
+                  <a href={reportRoute(r.reportId)}>{r.title}</a> · {p.name}
                 </p>
               )),
             )}
@@ -392,17 +402,21 @@ function Settings({ space, refresh }) {
           {t("已授权校审人", "Authorized reviewers")} ·{" "}
           {space.roles.filter((r) => !r.stale && r.role === "reviewer").length}
         </li>
+        <li>
+          {t("已授权签发人", "Authorized signers")} ·{" "}
+          {space.roles.filter((r) => !r.stale && r.role === "signer").length}
+        </li>
       </ol>
       {Object.entries({
-        aiEnabled: t("启用 AI 建议", "Enable AI suggestions"),
+        aiEnabled: t("启用 AI 报告流程", "Enable AI report pipeline"),
         allowSharedKnowledge: t(
           "允许按来源共享知识库",
           "Allow selected knowledge sources",
         ),
         allowSelfReview: t("允许提交者自审", "Allow self-review"),
         releaseRequiresReviewed: t(
-          "退回后必须再次校审",
-          "Require review after return",
+          "手动流程：退回后必须再次校审",
+          "Manual flow: re-review after return",
         ),
       }).map(([k, name]) => (
         <Check
@@ -431,6 +445,7 @@ function Settings({ space, refresh }) {
               {[
                 ["writer", t("编写", "Write")],
                 ["reviewer", t("校审", "Review")],
+                ["signer", t("签发", "Sign")],
               ].map(([role, name]) => (
                 <Check
                   key={role}
@@ -485,6 +500,7 @@ function Settings({ space, refresh }) {
           </p>
         </>
       )}
+      {space.enabled && <AiConfig space={space} />}
     </section>
   );
 }
@@ -493,31 +509,31 @@ export function Project({ route }) {
     t = useT(),
     path = spacePath(route.id);
   const resource = useResource(() => api(path), [path]),
-    [saved, setSaved] = useState(null);
+    [saved, setSaved] = useState(null),
+    [manual, setManual] = useState(false);
   const space = saved || resource.value,
     refresh = async () => setSaved(await api(path));
   const list = useResource(
-    () =>
-      space?.enabled
-        ? api(path + (route.tab === "queue" ? "/queue" : "/reports"))
-        : [],
+    () => (space?.enabled && !route.tab ? api(path + "/reports") : []),
     [path, route.tab, space?.enabled],
   );
   if (!space) return <Loading resource={resource} />;
   const configure = space.allowedActions.includes("configure");
   const tabs = [
-    ["", t("报告", "Reports")],
-    ["queue", t("待我处理", "My queue")],
-    ["materials", t("资料", "Materials")],
-    ["knowledge", t("知识", "Knowledge")],
+    ["", t("报告任务", "Report tasks")],
+    ["decisions", t("待我决定", "My decisions")],
+    ["context", t("项目上下文", "Project context")],
     ["learnings", t("经验", "Learning")],
     ...(configure ? [["settings", t("设置", "Settings")]] : []),
   ];
   return (
-    <>
-      <a href={base}>{t("报告空间", "Report spaces")}</a>
-      <h2>{space.name}</h2>
+    <div className="dr-project">
+      <nav className="dr-crumbs" aria-label={t("位置", "Location")}>
+        <a href={base}>{t("报告空间", "Report spaces")}</a>
+      </nav>
+      <h2 className="dr-project-title">{space.name}</h2>
       <Tabs
+        label={t("项目视图", "Project views")}
         items={tabs}
         value={route.tab}
         change={(v) => shell.navigate(projectRoute(route.id, v))}
@@ -533,36 +549,155 @@ export function Project({ route }) {
             </a>
           )}
         </p>
-      ) : route.tab === "materials" ? (
-        <Materials space={space} />
-      ) : route.tab === "knowledge" ? (
-        <Knowledge space={space} />
+      ) : route.tab === "context" ? (
+        <ProjectContext space={space} />
       ) : route.tab === "learnings" ? (
         <Learnings space={space} />
+      ) : route.tab === "decisions" ? (
+        <Decisions space={space} />
       ) : (
         <>
-          <section>
-            <h3>
-              {route.tab === "queue"
-                ? t("待我处理", "My queue")
-                : t("项目报告", "Project reports")}
-            </h3>
+          {space.allowedActions.includes("create") &&
+            (manual ? (
+              <CreateReport space={space} />
+            ) : (
+              <TaskComposer space={space} />
+            ))}
+          <section aria-labelledby="dr-task-list-title">
+            <div className="dr-card-head">
+              <h3 id="dr-task-list-title">
+                {t("项目报告", "Project reports")}
+              </h3>
+              {space.allowedActions.includes("create") && (
+                <button
+                  type="button"
+                  className="button hui-btn-soft small"
+                  aria-pressed={manual}
+                  onClick={() => setManual(!manual)}
+                >
+                  {manual
+                    ? t("改用 AI 报告任务", "Use an AI report task")
+                    : t("手动创建报告", "Create a report by hand")}
+                </button>
+              )}
+            </div>
             {list.value ? (
-              list.value.map((r) => (
-                <p key={r.id}>
-                  <a href={reportRoute(r.id)}>{r.title}</a>{" "}
-                  <small>{stateLabel(r.state, t)}</small>
+              list.value.length ? (
+                <ul className="dr-task-list">
+                  {list.value.map((r) => (
+                    <TaskRow key={r.id} r={r} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="dr-muted">
+                  {t("还没有报告。", "No reports yet.")}
                 </p>
-              ))
+              )
             ) : (
               <Loading resource={list} />
             )}
           </section>
-          {!route.tab && space.allowedActions.includes("create") && (
-            <CreateReport space={space} />
-          )}
         </>
       )}
+    </div>
+  );
+}
+
+function TaskRow({ r }) {
+  const t = useT();
+  const s = r.pipeline ? describeStatus(r.pipeline.status, t) : null;
+  return (
+    <li className="dr-task-row">
+      <a href={reportRoute(r.id)}>{r.title}</a>
+      {s ? (
+        <span className="dr-status" data-tone={s.tone}>
+          <HarnessIcon
+            name={s.icon}
+            size={12}
+            interactive={false}
+            aria-hidden="true"
+          />
+          {s.label}
+          {r.pipeline.status === "running" &&
+          (r.pipeline.currentNodeId || r.pipeline.currentNodeName)
+            ? " · " +
+              nameOf(
+                {
+                  id: r.pipeline.currentNodeId,
+                  name: r.pipeline.currentNodeName,
+                },
+                t,
+              )
+            : ""}
+        </span>
+      ) : (
+        <span className="dr-status" data-tone="idle">
+          {t("手工 · ", "Manual · ")}
+          {stateLabel(r.state, t)}
+        </span>
+      )}
+      {r.pipeline?.isTestRelay && (
+        <span className="dr-chip" data-tone="wait">
+          {t("测试中继", "Test relay")}
+        </span>
+      )}
+    </li>
+  );
+}
+
+function ProjectContext({ space }) {
+  const t = useT();
+  return (
+    <>
+      <p className="dr-muted">
+        {t(
+          "这里的资料和已批准的项目知识，是 AI 写作与校审共用的项目上下文。每次运行会冻结一份快照；新上传的资料要在报告任务里显式更新后才会交给 AI。",
+          "Material and approved project knowledge here form the shared context for AI writing and review. Each run freezes a snapshot; new uploads reach the AI only after you update the task context.",
+        )}
+      </p>
+      <div id="dr-ctx-materials">
+        <Materials space={space} />
+      </div>
+      <div id="dr-ctx-knowledge">
+        <Knowledge space={space} />
+      </div>
     </>
+  );
+}
+
+function Decisions({ space }) {
+  const t = useT();
+  const rows = useResource(
+    (signal) => loadDecisions(space.projectId, signal),
+    [space.projectId],
+  );
+  if (!rows.value) return <Loading resource={rows} />;
+  const items = rows.value;
+  return (
+    <section aria-labelledby="dr-decisions-title">
+      <h3 id="dr-decisions-title">{t("待我决定", "My decisions")}</h3>
+      {items.map((d) => {
+        const s = describeStatus(d.status, t);
+        return (
+          <p key={d.reportId} className="dr-task-row">
+            <a href={reportRoute(d.reportId)}>{d.title}</a>
+            <span className="dr-status" data-tone={s.tone}>
+              <HarnessIcon
+                name={s.icon}
+                size={12}
+                interactive={false}
+                aria-hidden="true"
+              />
+              {s.label}
+            </span>
+          </p>
+        );
+      })}
+      {!items.length && (
+        <p className="dr-muted">
+          {t("当前没有需要你决定的事项。", "Nothing needs your decision.")}
+        </p>
+      )}
+    </section>
   );
 }

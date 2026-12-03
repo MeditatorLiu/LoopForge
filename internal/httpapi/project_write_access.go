@@ -179,6 +179,15 @@ func (d deps) runWriteGuard() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		reportID, lookupErr := d.repo.RunReportID(id)
+		if lookupErr != nil {
+			respond(c, lookupErr)
+			c.Abort()
+			return
+		}
+		if !d.checkDerivedReport(c, reportID, c.Request.Method != http.MethodGet) {
+			return
+		}
 		if run.IsPersonalWorkspace() {
 			user, ok := d.requestUser(c.Request, true)
 			if !ok || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {

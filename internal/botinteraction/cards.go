@@ -22,6 +22,13 @@ func ActionsForDelivery(store *repo.Store, item domain.NotificationDelivery) []m
 	if !ok {
 		return nil
 	}
+	return deliveryActions(run, item)
+}
+
+func deliveryActions(run domain.Run, item domain.NotificationDelivery) []map[string]any {
+	if run.WorkflowSnapshot.ReportContext != nil {
+		return nil
+	}
 	node := run.Nodes[item.NodeID]
 	if node == nil || node.Attempt != item.Attempt || node.ReworkCount != item.ReworkCount || (item.EventType == "waiting" && node.Status != "waiting_approval") || (item.EventType == "failed" && node.Status != "failed") {
 		return nil
@@ -77,7 +84,7 @@ func (s *Service) NodeQuestion(item domain.NotificationDelivery) string {
 		return ""
 	}
 	run, ok := s.Store.RunState(item.RunID)
-	if !ok {
+	if !ok || run.WorkflowSnapshot.ReportContext != nil {
 		return ""
 	}
 	nr := run.Nodes[item.NodeID]

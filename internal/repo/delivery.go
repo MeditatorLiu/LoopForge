@@ -285,11 +285,22 @@ func (r *DeliveryRepo) ReopenDeliveredIssue(issueID string) (domain.Issue, error
 	if !ok {
 		return domain.Issue{}, fmt.Errorf("issue not found")
 	}
+	if err := reopenDeliveredIssueState(&issue); err != nil {
+		return domain.Issue{}, err
+	}
+	if err := r.issues.PutIssue(issue); err != nil {
+		return domain.Issue{}, err
+	}
+	stored, _ := r.issues.Issue(issue.ID)
+	return stored, nil
+}
+
+func reopenDeliveredIssueState(issue *domain.Issue) error {
 	if !strings.EqualFold(issue.Status, "closed") && !issue.DeliveryLocked() {
-		return domain.Issue{}, fmt.Errorf("工作项尚未完成交付，无需重新打开")
+		return fmt.Errorf("工作项尚未完成交付，无需重新打开")
 	}
 	if issue.TrackerClosed() {
-		return domain.Issue{}, fmt.Errorf("外部工作项仍处于关闭状态，请先在外部系统重新打开")
+		return fmt.Errorf("外部工作项仍处于关闭状态，请先在外部系统重新打开")
 	}
 	if issue.DeliveryLocked() {
 		issue.DeliveryState = "reopened"
@@ -298,11 +309,7 @@ func (r *DeliveryRepo) ReopenDeliveredIssue(issueID string) (domain.Issue, error
 	issue.Status = "todo"
 	issue.CloseSource = ""
 	issue.AutomationState = "eligible"
-	if err := r.issues.PutIssue(issue); err != nil {
-		return domain.Issue{}, err
-	}
-	stored, _ := r.issues.Issue(issue.ID)
-	return stored, nil
+	return nil
 }
 
 // ReconcileMergedMRDeliveries applies terminal delivery state for MR rows that

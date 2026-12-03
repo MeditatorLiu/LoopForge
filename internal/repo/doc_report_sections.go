@@ -1,12 +1,44 @@
 package repo
 
 import (
+	"agentflow/internal/domain"
 	"slices"
 	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
+
+// Called under the project/report locks. Treat dispatch reservations as locked
+// even if a previous native run is still recorded on the pipeline.
+func (w *reportWorkspace) sectionAccess(write bool) error {
+	if write && !w.pipelineEditor() {
+		return drError(403, "forbidden")
+	}
+	var run domain.Run
+	p := w.pipeline
+	if p.hasDispatchedRun() {
+		var err error
+		run, err = w.reconcileRun()
+		if err != nil {
+			return err
+		}
+	}
+	w.sectionEdit = w.canEditPipeline(run)
+	if !write {
+		return nil
+	}
+	if reportTextLocked(p.Status, run) {
+		return drError(409, "report_run_managed")
+	}
+	if !w.sectionEdit {
+		return drError(403, "forbidden")
+	}
+	if run.ID != "" {
+		return w.runs.advanceReportRevision(w.tx, run)
+	}
+	return nil
+}
 
 func (w *reportWorkspace) editSections(op string, q DocReportRequest) (any, error) {
 	if q.Heading != nil && utf8.RuneCountInString(*q.Heading) > 300 {

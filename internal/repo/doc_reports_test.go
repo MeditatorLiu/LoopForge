@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,4 +188,147 @@ func TestDocReportSubmitPreconditions(t *testing.T) {
 	}
 	run("get", DocReportRequest{}, "")
 	run("patch", DocReportRequest{Title: &heading, ExpectedStateVersion: 3}, "project_archived")
+}
+
+// Native report redrafts freeze a human edit before starting the next attempt.
+// Manual submissions and reviewer edits retain their associated review round.
+func TestReportDetailRevisionRound(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	owner, report, sections := docReportFixture(t, s)
+	body := "保留人工备注"
+	if _, err = s.DocReportOperation(t.Context(), owner, "section", DocReportRequest{ReportID: report.ID, SectionID: sections[0].SectionID, BaseVersion: sections[0].Version, Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	project, ok := s.Project(report.ProjectID)
+	if !ok {
+		t.Fatal("fixture project missing")
+	}
+	w := reportWorkspace{tx: s.DB, actor: owner, project: project, report: report, pipeline: &reportPipeline{ReportID: report.ID, ProjectID: report.ProjectID}}
+	if _, err = w.freeze("edit", "", "人工修订", ""); err != nil {
+		t.Fatal(err)
+	}
+	baseline := w.report.LatestRevisionID
+	out, err := w.detail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := out.(map[string]any)
+	if detail["latestRevision"].(docReportRevision).ID != baseline || detail["openRound"] != nil {
+		t.Fatal("standalone edit must have a revision and no round")
+	}
+	if err = w.loadProjectRoles(); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.loadParticipants(); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.submit(DocReportRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	roundID := w.round.ID
+	checkRound := func() {
+		t.Helper()
+		out, err := w.detail()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := out.(map[string]any)
+		if d["openRound"].(docReportReview).ID != roundID || d["latestRevision"].(docReportRevision).ReviewID != roundID {
+			t.Fatal("manual revision did not return its review round")
+		}
+	}
+	checkRound()
+	if _, err = w.freeze("reviewer_edit", roundID, "人工校审修订", ""); err != nil {
+		t.Fatal(err)
+	}
+	checkRound()
+}
+
+func TestPipelineEditCapabilities(t *testing.T) {
+	editable := []string{"paused", "failed", "needs_rerun", "awaiting_gaps", "awaiting_outline", "needs_merge"}
+	locked := []string{"ready", "running", "dispatching", "dispatch_failed", "signed_pending_run"}
+	states := append(append([]string{}, editable...), locked...)
+	states = append(states, "awaiting_human_review", "awaiting_signoff", "blocked_no_ai", "released", "cancelled")
+	for _, state := range states {
+		for _, role := range []string{"assigned writer", "admin", "unassigned writer", "reviewer", "signer", "reader", "outside"} {
+			for _, interactive := range []bool{false, true} {
+				for _, node := range []string{"waiting_approval", "queued", "running"} {
+					w := reportWorkspace{pipeline: &reportPipeline{Status: state}, report: DocReport{State: "drafting"}, caps: domain.DocReportCaps{Member: role != "outside", Interactive: interactive, AssignedWriter: role == "assigned writer", Writer: role == "unassigned writer", Admin: role == "admin", AssignedSigner: role == "signer", AssignedReviewer: role == "reviewer"}}
+					run := domain.Run{Nodes: map[string]*domain.NodeRun{"step": {Status: node}}}
+					want := interactive && (role == "assigned writer" || role == "admin") && slices.Contains(editable, state) && node == "waiting_approval"
+					if got := w.canEditPipeline(run); got != want {
+						t.Fatalf("edit(%s, %s, interactive=%v, node=%s)=%v", state, role, interactive, node, got)
+					}
+					if got := reportTextLocked(state, run); got != (slices.Contains(locked, state) || node != "waiting_approval") {
+						t.Fatalf("lock mismatch for %s/%s", state, node)
+					}
+					w.report.State = "released"
+					if w.canEditPipeline(run) {
+						t.Fatal("released report admitted edit")
+					}
+					now := time.Now()
+					w.project.ArchivedAt = &now
+					w.report.State = "drafting"
+					if w.canEditPipeline(run) {
+						t.Fatal("archived project admitted edit")
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestReportMergeReviewTextLock(t *testing.T) {
+	for _, tc := range []struct {
+		status, draft, cite, review, other string
+		writing                            bool
+	}{
+		{"needs_merge", "succeeded", "succeeded", "running", "pending", false},
+		{"needs_merge", "succeeded", "succeeded", "queued", "pending", true},
+		{"needs_merge", "succeeded", "succeeded", "running", "running", true},
+		{"needs_merge", "succeeded", "succeeded", "running", "queued", true},
+		{"needs_merge", "pending", "succeeded", "running", "pending", true},
+		{"needs_merge", "succeeded", "pending", "running", "pending", true},
+		{"running", "succeeded", "succeeded", "running", "pending", true},
+		{"dispatching", "pending", "pending", "pending", "pending", true},
+		{"paused", "succeeded", "succeeded", "running", "pending", true},
+		{"needs_rerun", "succeeded", "succeeded", "running", "pending", true},
+	} {
+		run := domain.Run{Nodes: map[string]*domain.NodeRun{
+			"draft": {Status: tc.draft}, "cite_check": {Status: tc.cite}, "review": {Status: tc.review}, "signoff": {Status: tc.other},
+		}}
+		if reportTextLocked(tc.status, run) != tc.writing || reportWriting(tc.status, run) != tc.writing {
+			t.Errorf("unexpected draft lock for %+v", tc)
+		}
+	}
+}
+
+func TestReportNativeGateStatus(t *testing.T) {
+	for _, tc := range []struct{ id, kind, gate, nodeStatus, message, want string }{
+		{"outline_gate", "approval", "outline", "waiting_approval", "", "awaiting_outline"},
+		{"human_review", "approval", "human_review", "waiting_approval", "", "awaiting_human_review"},
+		{"signoff", "approval", "signoff", "waiting_approval", "", "awaiting_signoff"},
+		{"gaps_check", "script", "", "failed", "exit status 3", "awaiting_gaps"},
+		{"review", "agent", "", "waiting_approval", "", "needs_rerun"},
+	} {
+		run := domain.Run{WorkflowSnapshot: domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{ID: tc.id, Type: tc.kind, ReportGate: tc.gate}}},
+			Nodes: map[string]*domain.NodeRun{tc.id: {Status: tc.nodeStatus, Error: tc.message}}}
+		if status, _, node := reportRunStatus(run); status != tc.want || node != tc.id {
+			t.Fatalf("%s/%s: got %s at %s", tc.id, tc.nodeStatus, status, node)
+		}
+		// At a different native gate, even a running reviewer alongside a
+		// completed draft and cite_check cannot be the sole merge wait.
+		if tc.id != "review" {
+			run.Nodes["draft"] = &domain.NodeRun{Status: "succeeded"}
+			run.Nodes["cite_check"] = &domain.NodeRun{Status: "succeeded"}
+			run.Nodes["review"] = &domain.NodeRun{Status: "running"}
+			if !reportTextLocked("needs_merge", run) {
+				t.Fatalf("active reviewer at %s unlocked the text", tc.id)
+			}
+		}
+	}
 }

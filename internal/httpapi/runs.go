@@ -129,8 +129,20 @@ func (h *runsHandlers) runs(c *gin.Context) {
 				issueProjects[issue.ID] = issue.ProjectID
 			}
 		}
+		ids := make([]string, 0, len(runs))
+		for _, run := range runs {
+			ids = append(ids, run.ExecutionContext.IssueID)
+		}
+		hidden, err := h.hiddenReportIssues(c, ids)
+		if err != nil {
+			reportError(c, err)
+			return
+		}
 		visible := runs[:0]
 		for _, run := range runs {
+			if hidden[run.ExecutionContext.IssueID] {
+				continue
+			}
 			if run.IsPersonalWorkspace() {
 				if !authenticated || user.ID <= 0 || user.ID != run.ExecutionContext.ResponsibleUserID {
 					continue

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -28,6 +29,7 @@ type DocReportActor struct {
 	Interactive, EmergencyAdmin, PlatformAdmin bool
 }
 type DocReportRequest struct {
+	*ReportPipelineRequest
 	DocReportAIFields
 	DocReportRSIFields
 	ActiveGuides                      []string `json:"-"`
@@ -94,6 +96,8 @@ func drID(prefix string) string {
 }
 
 type reportWorkspace struct {
+	pipeline     *reportPipeline
+	sectionEdit  bool
 	tx           *gorm.DB
 	catalog      *CatalogRepo
 	runs         *RunsRepo
@@ -110,6 +114,25 @@ type reportWorkspace struct {
 func (w *reportWorkspace) actions() []string {
 	actions := docreport.Actions(w.caps, w.space.Enabled, w.project.ArchivedAt != nil, w.report.State)
 	if !w.caps.Member || w.project.ArchivedAt != nil || !w.space.Enabled {
+		return actions
+	}
+	if w.pipeline != nil {
+		actions = append(actions, w.decisionActions()...)
+		if w.mayRetrySignoff() {
+			actions = append(actions, "pipeline_retry_signoff")
+		}
+		if (w.caps.AssignedWriter || w.caps.Admin) && w.report.State != "archived" {
+			actions = append(actions, "pipeline_start")
+			if w.actor.Interactive {
+				actions = append(actions, "pipeline_context")
+			}
+		}
+		actions = slices.DeleteFunc(actions, func(action string) bool {
+			return action == "edit" || action == "submit" || action == "rename" || action == "assign"
+		})
+		if w.sectionEdit {
+			actions = append(actions, "edit")
+		}
 		return actions
 	}
 	actions = append(actions, w.reviewActions()...)
@@ -147,6 +170,7 @@ func (w *reportWorkspace) loadProjectRoles() error {
 	for i := range w.roles {
 		w.roles[i].Stale = !w.project.HasMember(w.roles[i].UserID)
 	}
+	w.caps.Signer = w.granted(w.actor.ID, "signer")
 	w.caps.Writer = w.granted(w.actor.ID, "writer")
 	w.caps.Reviewer = w.granted(w.actor.ID, "reviewer")
 	return nil
@@ -155,6 +179,7 @@ func (w *reportWorkspace) loadParticipants() error {
 	if err := w.tx.Where("report_id = ?", w.report.ID).Order("user_id, role").Find(&w.participants).Error; err != nil {
 		return err
 	}
+	w.caps.AssignedSigner = w.assigned(w.actor.ID, "signer")
 	w.caps.AssignedWriter = w.assigned(w.actor.ID, "writer")
 	w.caps.AssignedReviewer = w.assigned(w.actor.ID, "reviewer")
 	return nil
@@ -204,10 +229,10 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		projectID = id
 	}
 	var result any
-	read := op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "word_export_complete", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources", "rsi_runs", "learnings", "rsi_access"}, op)
+	read := op == "live_events" || op == "pipeline_decisions" || op == "derived_read" || op == "pipeline" || op == "context_snapshots" || op == "ai_readiness" || op == "ai_config" || op == "space" || op == "list" || op == "queue" || op == "get" || op == "preview" || slices.Contains([]string{"history", "snapshot", "diff", "export", "word_export_complete", "events", "comments", "materials", "download", "section_preview", "upload_access", "knowledge", "suggestions", "suggestion", "ai_resources", "rsi_runs", "learnings", "rsi_access"}, op)
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		w := reportWorkspace{tx: tx, actor: actor, catalog: r.catalog, runs: r.runs}
-		if !read || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" || op == "rsi_runs" {
+		if !read || op == "get" || op == "pipeline_decisions" || op == "pipeline" || op == "ai_resources" && q.UseKnowledge || op == "suggestions" || op == "suggestion" || op == "rsi_runs" {
 			if err := r.projects.lockProjectInTx(tx, projectID); err != nil {
 				return err
 			}
@@ -253,10 +278,13 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 		}
 		if q.ReportID != "" {
 			db := tx
-			if !read {
+			if !read || op == "get" || op == "pipeline_decisions" || op == "pipeline" {
 				db = r.locking(tx)
 			}
 			if err = db.Where("id = ? AND project_id = ?", q.ReportID, projectID).Take(&w.report).Error; err != nil {
+				return err
+			}
+			if err = w.loadPipeline(); err != nil {
 				return err
 			}
 			if err = w.loadRound(); err != nil {
@@ -266,10 +294,24 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 				return err
 			}
 		}
+		if w.pipeline != nil && (op == "section" || op == "get") {
+			if err := w.sectionAccess(op == "section"); err != nil {
+				return err
+			}
+		}
 		if !read {
 			action := op
 			switch op {
-			case "section", "add", "remove", "order":
+			case "new_task":
+				action = "create"
+			case "save_ai_config":
+				action = "configure"
+			case "add", "remove", "order":
+				if w.pipeline != nil {
+					return drError(403, "forbidden")
+				}
+				fallthrough
+			case "section":
 				action = "edit"
 			case "rsi_finish":
 				action = "rsi"
@@ -284,7 +326,7 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 					return e
 				}
 			}
-			if !slices.Contains(w.actions(), action) {
+			if !slices.Contains(w.actions(), action) && !(op == "pipeline_convert" && w.canRequestConversion()) {
 				if action == "edit" && w.caps.AssignedWriter && w.report.State != "drafting" {
 					return drError(409, "draft_frozen")
 				}
@@ -301,7 +343,11 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			}
 		}
 		if w.caps.BreakGlass && op != "word_export_complete" {
-			if err = w.event("admin_read", op, "", ""); err != nil {
+			audit := "admin_read"
+			if op == "derived_read" {
+				audit = "break_glass_read"
+			}
+			if err = w.event(audit, op, "", ""); err != nil {
 				return err
 			}
 		}
@@ -315,6 +361,11 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 			return err
 		}
 		if !read {
+			if op == "pipeline_convert" {
+				if _, replay := result.(json.RawMessage); replay {
+					return nil
+				}
+			}
 			subject := q.SectionID
 			if q.ResourceID != "" {
 				subject = q.ResourceID
@@ -354,6 +405,37 @@ func (r *DocReportsRepo) DocReportOperation(ctx context.Context, actor DocReport
 
 func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 	switch op {
+	case "live_events":
+		return w.liveEvents(q)
+	case "pipeline_decisions":
+		return w.decisions()
+	case "derived_read":
+		return nil, nil
+	case "pipeline_sign", "pipeline_decide", "pipeline_pause", "pipeline_resume", "pipeline_cancel", "pipeline_retry":
+		return w.authorizeDecision(op, q)
+	case "pipeline_retry_signoff":
+		return w.manualSignoff(q)
+	case "pipeline_context":
+		return w.reviseContext(q)
+	case "pipeline_start":
+		if q.ReportPipelineRequest == nil {
+			return nil, drError(400, "invalid_request")
+		}
+		return w.reserveReportStart(q)
+	case "new_task":
+		return w.newPipelineTask(q)
+	case "pipeline_convert":
+		return w.convertPipeline(q)
+	case "pipeline":
+		return w.pipelineView()
+	case "context_snapshots":
+		return w.snapshots(q.Ref)
+	case "ai_readiness":
+		return w.readiness(w.actor.ID)
+	case "ai_config":
+		return w.configView(), nil
+	case "save_ai_config":
+		return w.savePipelineConfig(q)
 	case "rsi_access":
 		if !w.caps.Admin || !w.actor.Interactive {
 			return nil, drError(403, "forbidden")
@@ -415,7 +497,9 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 			if q.Settings.MaxMaterialBytes < 0 || q.Settings.MaxMaterialBytes > MaxReportUpload || q.Settings.AIDailyTokenLimit < 0 || q.Settings.MaxProjectMaterialBytes < 0 {
 				return nil, drError(400, "invalid_quota")
 			}
+			pipeline := w.space.Settings.Pipeline
 			w.space.Settings = *q.Settings
+			w.space.Settings.Pipeline = pipeline
 		}
 		if err := w.tx.Save(&w.space).Error; err != nil {
 			return nil, err
@@ -426,7 +510,7 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 			return nil, drError(400, "invalid_member_roles")
 		}
 		for _, role := range q.Roles {
-			if role != "writer" && role != "reviewer" {
+			if role != "writer" && role != "reviewer" && role != "signer" {
 				return nil, drError(400, "invalid_role")
 			}
 		}
@@ -445,7 +529,7 @@ func (w *reportWorkspace) execute(op string, q DocReportRequest) (any, error) {
 	case "list", "queue":
 		return w.list(op == "queue", q)
 	case "create":
-		return w.create(q)
+		return w.createReport(q, false)
 	case "patch":
 		return w.patch(q)
 	case "section", "add", "remove", "order":
@@ -489,7 +573,7 @@ func (w *reportWorkspace) spaceView() (any, error) {
 	return map[string]any{"actorId": w.actor.ID, "releases": releases, "projectId": w.project.ID, "name": w.project.Name, "enabled": w.space.Enabled, "settings": w.space.Settings, "rowVersion": w.space.RowVersion, "caps": w.caps, "allowedActions": w.actions(), "members": members, "roles": w.roles}, nil
 }
 
-func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
+func (w *reportWorkspace) list(queue bool, q DocReportRequest) ([]DocReport, error) {
 	rows := []DocReport{}
 	db := w.tx.Where("project_id = ?", w.project.ID)
 	if q.State != "" {
@@ -508,8 +592,10 @@ func (w *reportWorkspace) list(queue bool, q DocReportRequest) (any, error) {
 		pending := w.tx.Model(&DocReportSuggestion{}).Select("report_id").Where("requested_by=? AND (status='pending' OR (status IN ? AND expires_at>?))", w.actor.ID, []string{"running", "queued"}, time.Now().UTC())
 		db = db.Where("((? AND state IN ('drafting','reviewed','returned') AND id IN (?)) OR (? AND state = 'in_review' AND id IN (?) AND id IN (?)) OR (state<>'archived' AND id IN (?) AND ((? AND id IN (?)) OR (? AND id IN (?)))))", w.caps.Writer, writer, w.caps.Reviewer, reviewer, reviews, pending, w.caps.Writer, writer, w.caps.Reviewer, reviewer)
 	}
-	err := db.Order("updated_at DESC, id").Find(&rows).Error
-	return rows, err
+	if err := db.Order("updated_at DESC, id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, w.projectPipelines(rows)
 }
 func (w *reportWorkspace) sections() ([]DocReportSection, error) {
 	rows := []DocReportSection{}
@@ -535,11 +621,15 @@ func (w *reportWorkspace) detail() (any, error) {
 		if digest(blob.Content) != rev.ContentHash {
 			return nil, drError(500, "integrity_error")
 		}
-		if err = w.tx.Where("id = ? AND report_id = ?", rev.ReviewID, w.report.ID).Take(&round).Error; err != nil {
-			return nil, err
+		// An intervention revision is independent of manual review rounds.
+		pipelineEdit := w.pipeline != nil && rev.Kind == "edit" && rev.ReviewID == ""
+		if rev.Kind != "ai_draft" && !pipelineEdit {
+			if err = w.tx.Where("id = ? AND report_id = ?", rev.ReviewID, w.report.ID).Take(&round).Error; err != nil {
+				return nil, err
+			}
+			data["openRound"] = round
 		}
 		data["latestRevision"] = rev
-		data["openRound"] = round
 	}
 	var releases []docReportRelease
 	if err = w.tx.Where("report_id = ?", w.report.ID).Order("major DESC,minor DESC").Find(&releases).Error; err != nil {
@@ -576,7 +666,7 @@ func (w *reportWorkspace) replaceAssignments(role string, ids []int64) error {
 	}
 	return nil
 }
-func (w *reportWorkspace) create(q DocReportRequest) (any, error) {
+func (w *reportWorkspace) createReport(q DocReportRequest, pipeline bool) (any, error) {
 	if !validTitle(q.Title) || (q.Template != "" && q.Template != "standard" && q.Template != "blank") {
 		return nil, drError(400, "invalid_report")
 	}
@@ -590,8 +680,10 @@ func (w *reportWorkspace) create(q DocReportRequest) (any, error) {
 	if err := w.replaceAssignments("writer", q.Writers); err != nil {
 		return nil, err
 	}
-	if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
-		return nil, err
+	if !pipeline || len(q.Reviewers) > 0 {
+		if err := w.replaceAssignments("reviewer", q.Reviewers); err != nil {
+			return nil, err
+		}
 	}
 	headings := []string{"正文"}
 	if q.Template != "blank" {

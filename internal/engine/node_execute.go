@@ -358,6 +358,20 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			e.event(r, node.ID, "node.failed", nr.Error)
 			return
 		}
+		if wf.ReportContext != nil && node.ID == "review" {
+			hold, err := e.repo.ReportReviewNeedsMerge(ctx, *r)
+			if err != nil {
+				nr.Status, nr.Error = "failed", err.Error()
+				e.event(r, node.ID, "node.failed", err.Error())
+				return
+			}
+			if hold {
+				nr.Status, nr.GateResult = "waiting_approval", nil
+				nr.Activity = "成稿基准已过期，等待合并决定"
+				e.event(r, node.ID, "gate.waiting", nr.Activity)
+				return
+			}
+		}
 		started = true
 		r.Status = "running"
 		nr.Status = "running"
@@ -933,6 +947,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if requiresSubmit {
 				options.GateResultPath = gateResultPath(nodeControlKey(current, node.ID), attempt)
 			}
+			e.bindReportRelay(&options, current, node, attempt)
 			ex := ex
 			if cb := sb.credentialSnapshot().CodeBuddy; ex.Kind == "codebuddy" && cb.Sponsored {
 				ex = e.sponsoredExecutor(runID, ex, cb.SponsoredModels, sink)

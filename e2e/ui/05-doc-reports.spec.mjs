@@ -72,7 +72,8 @@ async function reportJourney(browser, info, network) {
     await grant(owner, ['编写']);
     await grant(writer, ['编写', '校审']);
     await grant(reviewer, ['校审']);
-    await page.getByRole('tab',{name:'报告',exact:true}).click();
+    await page.getByRole('tab',{name:'报告任务',exact:true}).click();
+    await page.getByRole('button',{name:'手动创建报告',exact:true}).click();
     await page.getByLabel('报告标题').fill('协作报告');
     for (const [role, actors] of [
       ['编写人', [owner, writer]],
@@ -122,7 +123,7 @@ async function reportJourney(browser, info, network) {
     await page.getByRole('button',{name:'放弃并离开'}).click();
     await expect(page.getByRole('heading', { name: projectName })).toBeVisible();
     await reader.goto(projectURL);
-    await reader.getByRole('tab', { name: '待我处理' }).click();
+    await reader.getByRole('tab', { name: '待我决定' }).click();
     await reader.getByRole('link', { name: '协作报告' }).click();
     await expect(reader.getByText(/送审版本 rev-1/)).toBeVisible();
     await reader.getByRole('link', { name: '摘要', exact: true }).click();

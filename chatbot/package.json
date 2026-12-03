@@ -9,6 +9,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "dev:fixtures": "vite --config vite.fixtures.config.js --mode fixtures",
     "build": "vite build",
     "test": "vitest run",
     "coverage": "vitest run --coverage"

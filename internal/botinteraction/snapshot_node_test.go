@@ -78,3 +78,24 @@ func TestActionsForDeliverySnapshotButtons(t *testing.T) {
 		}
 	}
 }
+
+func TestReportNotificationKeepsDecisionsOnReportPage(t *testing.T) {
+	store, err := repo.OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(store.Close)
+	run := domain.Run{ID: "report-card-run", Status: "waiting", WorkflowSnapshot: domain.WorkflowDefinition{ReportContext: &domain.ReportContextRef{ReportID: "doc_fixture"}}, Nodes: map[string]*domain.NodeRun{"signoff": {NodeID: "signoff", Status: "waiting_approval"}}, CreatedAt: time.Now()}
+	if err := store.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	item := domain.NotificationDelivery{RunID: run.ID, NodeID: "signoff", EventType: "waiting"}
+	if len(ActionsForDelivery(store, item)) != 0 {
+		t.Fatal("report confirmation offered on IM card")
+	}
+	service := Service{Store: store}
+	card := service.PushCardFor(item, "合成正文", "http://report.test/#/runs/fixture")
+	if card == nil || len(card.Actions) != 0 || card.DetailsURL != "http://report.test/#/reports/r/doc_fixture" || card.Body != "" {
+		t.Fatalf("report link card: %+v", card)
+	}
+}

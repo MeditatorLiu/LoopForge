@@ -315,6 +315,21 @@ func (e *Engine) SOPExecutorRequirements(wf domain.WorkflowDefinition, userID in
 }
 
 func workflowNodeExecutor(st *repo.Store, wf domain.WorkflowDefinition, node domain.WorkflowNode, role domain.AgentDefinition) (domain.ExecutorDefinition, error) {
+	if ctx := wf.ReportContext; ctx != nil {
+		pin, ok := ctx.Executors[node.ID]
+		if !ok || pin.ExecutorID == "" {
+			return domain.ExecutorDefinition{}, fmt.Errorf("executor_unpinned: %s", node.ID)
+		}
+		if pin.ExecutorID == "relay-test" && st.DocReportsRepo.ReportRelayAvailable(ctx.ProjectID) {
+			return domain.ExecutorDefinition{ID: "relay-test", Kind: "relay-test", Name: "测试中继（非模型）"}, nil
+		}
+		ex, ok := repo.BuiltInExecutor(pin.ExecutorID)
+		if !ok {
+			return domain.ExecutorDefinition{}, fmt.Errorf("executor_unavailable: %s", pin.ExecutorID)
+		}
+		ex.Model, ex.Effort = pin.Model, pin.Effort
+		return ex, nil
+	}
 	if defaults, ok := wf.ExecutorDefaults[node.ID]; ok && followsSOPExecutorDefault(node, role) {
 		if defaults.Executor == "" {
 			return domain.ExecutorDefinition{}, errSOPExecutorUnconfigured

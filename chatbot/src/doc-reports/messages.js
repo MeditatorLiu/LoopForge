@@ -50,6 +50,31 @@ export const messages = {
   shared_knowledge_disabled: "共享知识需要管理员开启并批准指定来源。",
   suggestion_decided: "建议状态已变化，请刷新。",
   draft_frozen: "草稿已送审。请保留本地修改。",
+  ai_unavailable: "AI 尚不可用，任务不能启动。",
+  executor_unavailable: "所选 AI 执行器不可用。",
+  executor_unpinned: "此步骤没有固定的执行器，请联系管理员。",
+  credential_missing: "负责人尚未保存所需的模型凭据。",
+  runner_offline: "执行机器离线。",
+  budget_exhausted: "项目今日 AI 额度已用完。",
+  materials_required: "请至少选择一份资料。",
+  context_too_large: "上下文超过上限，请减少资料后重试。",
+  snapshot_conflict: "上下文已被他人更新，页面已刷新。",
+  run_active: "AI 正在运行，请先暂停再更新上下文。",
+  decision_conflict: "此事项已被他人处理，页面已刷新。",
+  self_review_forbidden: "发起人不能自己校审。",
+  self_signoff_forbidden: "发起人或负责人不能自己签发。",
+  report_run_managed: "此流程只能在报告页操作。",
+  not_awaiting_signoff: "报告当前不在待签发状态，页面已刷新。",
+  draft_changed: "整稿已变化，请重新核对后签发。",
+  open_comments_changed: "未关闭评论数已变化，请核对后签发。",
+  manual_review_in_progress: "报告正在人工送审中，请先完成或撤回。",
+  responsible_user_invalid: "任务负责人已失去权限，请管理员改派。",
+  gaps_artifacts_missing: "资料整理的结果不完整，只能重新运行该步骤。",
+  relay_requires_platform_execution: "测试中继只能在平台本机执行。",
+  idempotency_mismatch: "同一操作的内容已变化，请刷新后重试。",
+  row_version_conflict: "设置已被他人修改，请刷新后重试。",
+  self_signoff_required_other: "请选择发起人以外的签发人。",
+  invalid_state: "当前状态不能执行此操作，页面已刷新。",
 };
 
 export const english = {
@@ -118,4 +143,42 @@ export const english = {
   suggestion_decided: "The suggestion status changed. Refresh it.",
   draft_frozen:
     "This draft has been submitted. Keep a copy of your local changes.",
+  ai_unavailable: "AI is unavailable. The task cannot start.",
+  executor_unavailable: "The selected AI executor is unavailable.",
+  executor_unpinned:
+    "This step has no pinned executor. Contact an administrator.",
+  credential_missing:
+    "The task owner has not saved the required model credentials.",
+  runner_offline: "The runner is offline.",
+  budget_exhausted: "The project's AI quota for today is used up.",
+  materials_required: "Select at least one piece of material.",
+  context_too_large:
+    "The context exceeds its limit. Remove some material and retry.",
+  snapshot_conflict:
+    "Someone else updated the context. The page has been refreshed.",
+  run_active: "AI is running. Pause it before updating the context.",
+  decision_conflict: "Someone else handled this. The page has been refreshed.",
+  self_review_forbidden: "The initiator cannot review their own task.",
+  self_signoff_forbidden:
+    "The initiator or task owner cannot sign their own task.",
+  report_run_managed:
+    "This pipeline can only be operated from the report page.",
+  not_awaiting_signoff:
+    "The report is no longer waiting for sign-off. The page has been refreshed.",
+  draft_changed: "The draft changed. Check it again before signing.",
+  open_comments_changed:
+    "The open comment count changed. Check it before signing.",
+  manual_review_in_progress:
+    "A manual review is in progress. Finish or withdraw it first.",
+  responsible_user_invalid:
+    "The task owner lost access. Ask an administrator to reassign it.",
+  gaps_artifacts_missing:
+    "The material summary is incomplete. Rerun that step.",
+  relay_requires_platform_execution:
+    "The test relay only runs on the platform host.",
+  idempotency_mismatch: "This operation changed. Refresh and try again.",
+  row_version_conflict: "Settings changed elsewhere. Refresh and try again.",
+  self_signoff_required_other: "Choose a signer other than the initiator.",
+  invalid_state:
+    "This action is not available now. The page has been refreshed.",
 };

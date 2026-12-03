@@ -9,6 +9,7 @@ test("round trips report and section identifiers without aliases", () => {
   expect(parseRoute(sectionRoute("a/b", "正文"))).toEqual({
     page: "workspace",
     id: "a/b",
+    tab: "draft",
     section: "正文",
   });
   expect(parseRoute(versionRoute("doc", "v1.1")).ref).toBe("v1.1");

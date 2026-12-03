@@ -161,6 +161,7 @@ beforeEach(() => {
       { id: 2, loginName: "宋" },
     ],
     [sp]: space,
+    [sp + "/decisions"]: [],
     [sp + "/queue"]: [report],
     [sp + "/reports"]: [report],
     [url]: data,
@@ -284,6 +285,73 @@ async function choose(name, value) {
     ),
   );
 }
+test("home merges report decisions with manual work and links each report once", async () => {
+  stubs[sp + "/decisions"] = [
+    { reportId: "ai", title: "等待签发" },
+    { reportId: "r", title: "待人工校审" },
+  ];
+  stubs[sp + "/queue"] = [
+    report,
+    { id: "manual", title: "手动续写" },
+    { id: "hidden", pipeline: { status: "running" }, title: "写作中" },
+  ];
+  view(<Home />);
+  for (const [id, name] of [
+    ["ai", "等待签发"],
+    ["r", "待人工校审"],
+    ["manual", "手动续写"],
+  ]) {
+    expect(await screen.findByRole("link", { name })).toHaveAttribute(
+      "href",
+      "#/reports/r/" + id,
+    );
+  }
+  expect(screen.queryByText("写作中")).toBeNull();
+  expect(screen.queryByText(report.title)).toBeNull();
+  expect(document.querySelector('a[href*="undefined"]')).toBeNull();
+});
+test("a single failed project can retry its queue independently", async () => {
+  const broken = "/api/doc-report-spaces/b";
+  stubs["/api/projects"] = [
+    project,
+    { ...project, id: "b", name: "第二个项目" },
+  ];
+  stubs[broken] = space;
+  stubs[broken + "/decisions"] = [{ reportId: "b-r", title: "待签发" }];
+  const respond = fetch.getMockImplementation();
+  let fail = true;
+  fetch.mockImplementation((path, opts) =>
+    path === broken + "/decisions" && fail
+      ? Promise.reject(new Error("读取失败"))
+      : respond(path, opts),
+  );
+  view(<Home />);
+  await screen.findByRole("alert");
+  expect(screen.getByRole("link", { name: report.title })).toHaveAttribute(
+    "href",
+    "#/reports/r/r",
+  );
+  fail = false;
+  await click("重试");
+  expect(await screen.findByRole("link", { name: "待签发" })).toHaveAttribute(
+    "href",
+    "#/reports/r/b-r",
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+test("English settings label the pipeline and manual review rule independently", async () => {
+  render(
+    <Shell.Provider value={{ ...shell, t: (_, en) => en }}>
+      <Project route={{ id: "p", tab: "settings" }} />
+    </Shell.Provider>,
+  );
+  expect(
+    await screen.findByLabelText("Enable AI report pipeline"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByLabelText("Manual flow: re-review after return"),
+  ).toBeInTheDocument();
+});
 test("project directory, queue, scoped creation and partial role save", async () => {
   let v = view(<Home />);
   await screen.findByText(project.name, { selector: "a" });
@@ -301,6 +369,10 @@ test("project directory, queue, scoped creation and partial role save", async ()
   v.unmount();
   v = view(<Project route={{ id: "p", tab: "settings" }} />);
   await screen.findByText("成员分工");
+  expect(screen.getByLabelText("启用 AI 报告流程")).toBeInTheDocument();
+  expect(
+    screen.getByLabelText("手动流程：退回后必须再次校审"),
+  ).toBeInTheDocument();
   fireEvent.click(screen.getByLabelText("宋 编写"));
   await click("保存分工");
   expect(writes.at(-1)).toMatchObject({
@@ -313,6 +385,8 @@ test("project directory, queue, scoped creation and partial role save", async ()
   expect(writes.at(-1).body.enabled).toBe(false);
   v.unmount();
   v = view(<Project route={{ id: "p", tab: "" }} />);
+  await screen.findByRole("button", { name: "手动创建报告" });
+  await click("手动创建报告");
   await screen.findByText("创建报告");
   await fill("报告标题", "续篇");
   await choose("正式版来源", "已发布 · v1");
