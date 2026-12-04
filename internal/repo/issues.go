@@ -459,3 +459,51 @@ func (r *IssuesRepo) PutComment(v domain.IssueComment) error {
 		"id": v.ID, "issue_id": v.IssueID, "payload": mustJSON(v), "created_at": timePtr(v.CreatedAt),
 	})
 }
+
+// createReportIssue participates in the report workspace's project transaction.
+func createReportIssue(tx *gorm.DB, report DocReport, responsible int64, goal string) (domain.Issue, error) {
+	now := time.Now().UTC()
+	issue := domain.Issue{ID: drID("issue"), ProjectID: report.ProjectID, Title: report.Title, Description: goal, Status: "todo", Kind: "requirement", Source: "local", WorkflowID: "report-ai-first", SOPMode: domain.IssueSOPUse, AssigneeUserID: responsible, AutomationState: "ignored", CreatedAt: now, UpdatedAt: now}
+	if err := tx.Model(&issueRow{}).Where("project_id=?", report.ProjectID).Select("COALESCE(MAX(number),0)+1").Scan(&issue.Number).Error; err != nil {
+		return issue, err
+	}
+	return issue, tx.Table("issues").Create(issueValues(issue)).Error
+}
+
+// A report revision explicitly reopens its own completed local issue. Keep it
+// out of the ordinary automation queue; dispatch belongs to the report owner.
+func reopenReportIssue(tx *gorm.DB, project, id string) error {
+	issue, err := reportIssueForUpdate(tx, project, id)
+	if err != nil {
+		return err
+	}
+	if issue.ExecutionBlockedReason() == "" {
+		return nil
+	}
+	if issue.ManuallyClosed() || issue.TrackerClosed() || len(issue.DeliveryMRList()) > 0 {
+		return drError(409, "invalid_state")
+	}
+	if err := reopenDeliveredIssueState(&issue); err != nil {
+		return err
+	}
+	issue.AutomationState = "ignored"
+	issue.UpdatedAt = time.Now().UTC()
+	return tx.Table("issues").Where("id=? AND project_id=?", id, project).Updates(issueValues(issue)).Error
+}
+
+// The report workflow owns a local issue shared by its consecutive native runs.
+func reportIssueForUpdate(tx *gorm.DB, project, id string) (domain.Issue, error) {
+	var row issueRow
+	r := IssuesRepo{deps: &deps{DB: tx}}
+	if err := r.locking(tx).Where("id=? AND project_id=?", id, project).Take(&row).Error; err != nil {
+		return domain.Issue{}, err
+	}
+	var issue domain.Issue
+	if err := jsonUnmarshal(row.Payload, &issue); err != nil {
+		return domain.Issue{}, err
+	}
+	if issue.ID != id || issue.ProjectID != project || issue.Source != "local" || issue.WorkflowID != "report-ai-first" {
+		return domain.Issue{}, drError(409, "invalid_state")
+	}
+	return issue, nil
+}

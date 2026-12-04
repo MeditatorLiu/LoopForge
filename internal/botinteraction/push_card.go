@@ -111,12 +111,22 @@ func DraftSelectAction(key string) bool {
 // PushCardFor builds the action card of a waiting or failed node delivery,
 // or nil when the node no longer offers an action.
 func (s *Service) PushCardFor(item domain.NotificationDelivery, content, detailsURL string) *PushCard {
-	actions := ActionsForDelivery(s.Store, item)
-	if len(actions) == 0 {
-		return nil
-	}
 	run, ok := s.Store.RunState(item.RunID)
 	if !ok {
+		return nil
+	}
+	if ref := run.WorkflowSnapshot.ReportContext; ref != nil {
+		// Channel recipients may differ from report members. Keep the card
+		// generic and leave access and decisions to the signed-in report page.
+		target, err := url.Parse(detailsURL)
+		if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") {
+			return nil
+		}
+		target.RawQuery, target.Fragment = "", "/reports/r/"+ref.ReportID
+		return &PushCard{DeliveryID: item.ID, Title: "报告任务", Required: "登录业务报告查看", DetailsLabel: "打开业务报告", DetailsURL: target.String()}
+	}
+	actions := deliveryActions(run, item)
+	if len(actions) == 0 {
 		return nil
 	}
 	reason, required := cardReason(run, item, content)

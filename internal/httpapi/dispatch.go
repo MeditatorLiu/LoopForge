@@ -15,6 +15,7 @@ import (
 )
 
 type dispatchRequest struct {
+	reportDefinition                                  *domain.WorkflowDefinition
 	IssueID, WorkflowID, ScheduleJobID, TriggerOrigin string
 	WorkspaceRunID                                    string
 	Rerun                                             bool
@@ -41,6 +42,13 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 	issue, ok := d.repo.Issue(req.IssueID)
 	if !ok {
 		return domain.Task{}, HTTPError{http.StatusNotFound, "issue not found"}
+	}
+	bound, lookupErr := d.repo.ReportIDForIssue(context.Background(), issue.ID)
+	if lookupErr != nil {
+		return domain.Task{}, lookupErr
+	}
+	if bound != "" && (req.reportDefinition == nil || req.reportDefinition.ReportContext == nil || req.reportDefinition.ReportContext.ReportID != bound) {
+		return domain.Task{}, HTTPError{http.StatusConflict, "report_run_managed"}
 	}
 	if reason := issue.ExecutionBlockedReason(); reason != "" {
 		return domain.Task{}, HTTPError{http.StatusConflict, reason}
@@ -121,7 +129,7 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 		return domain.Task{}, HTTPError{http.StatusBadRequest, "该需求尚未运行这条 LOOP，不能使用重新运行"}
 	}
 	repositoryIDs := issue.EffectiveRepositoryIDs()
-	if len(repositoryIDs) == 0 {
+	if len(repositoryIDs) == 0 && req.reportDefinition == nil {
 		if p, ok := d.repo.Project(issue.ProjectID); ok && strings.TrimSpace(p.DefaultRepositoryID) != "" {
 			repositoryIDs = []string{p.DefaultRepositoryID}
 		}
@@ -244,7 +252,12 @@ func dispatchIssue(d *deps, req dispatchRequest) (domain.Task, error) {
 			exec.BotOriginID = repo.BotIssueOriginID(origin.ConversationID, issue.ID)
 		}
 	}
-	run, err := d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
+	var run domain.Run
+	if req.reportDefinition != nil {
+		run, err = d.engine.StartReportRun(context.Background(), *req.reportDefinition, input, exec)
+	} else {
+		run, err = d.engine.StartWithRepositoriesContext(workflowID, input, repositories, exec)
+	}
 	if err != nil {
 		if req.WorkspaceRunID != "" {
 			if releaseErr := d.repo.ReleaseTaskReservation(task.ID); releaseErr != nil {

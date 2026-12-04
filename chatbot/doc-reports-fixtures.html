@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- LF_DOC_REPORTS_FIXTURE: development preview of the report views with synthetic
+     data. Served only by `npm run dev:fixtures` (vite.fixtures.config.js). It is
+     not part of the production build and is never acceptance evidence. -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>报告视图开发样例</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--hui-stage);
+        color: var(--hui-text);
+        font: 14px/1.5 var(--hui-sans);
+      }
+      .fx-shell {
+        display: grid;
+        grid-template-columns: 56px minmax(0, 1fr);
+        min-height: 100vh;
+      }
+      .fx-rail {
+        background: var(--hui-soft);
+        border-right: 1px solid var(--hui-border);
+        display: grid;
+        align-content: start;
+        justify-items: center;
+        gap: 14px;
+        padding-top: 14px;
+      }
+      .fx-rail i {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: var(--hui-border-strong);
+        display: block;
+      }
+      .fx-rail i.on {
+        background: var(--hui-accent);
+      }
+      .fx-main {
+        min-width: 0;
+        background: var(--hui-surface);
+      }
+      .fx-banner {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        padding: 6px 12px;
+        font-size: 12px;
+        text-align: center;
+        color: var(--hui-on-accent);
+        background: var(--hui-warn);
+      }
+      #reportsView {
+        padding: 18px 0 40px;
+      }
+      #reportsView .page-heading {
+        padding: 0 clamp(12px, 2vw, 32px);
+      }
+      #reportsView .page-heading h1 {
+        margin: 0;
+      }
+      #fixture-toast:empty {
+        display: none;
+      }
+      #fixture-toast {
+        position: fixed;
+        bottom: 12px;
+        right: 12px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: var(--hui-tip);
+        color: var(--hui-tip-text);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="fx-shell">
+      <nav class="fx-rail" aria-label="样例导航">
+        <i></i><i></i><i class="on"></i><i></i>
+      </nav>
+      <div class="fx-main">
+        <div class="fx-banner" role="note">
+          开发样例 · 合成数据 · 非真实 AI 结果 · 非验收证据
+        </div>
+        <section id="reportsView" class="view page-view">
+          <header class="page-heading"><h1>业务报告</h1></header>
+          <div id="reportsHost" class="dr-root" data-i18n-skip></div>
+        </section>
+      </div>
+    </div>
+    <div id="fixture-toast" role="status"></div>
+    <script type="module" src="/src/doc-reports/dev-fixtures/main.jsx"></script>
+  </body>
+</html>

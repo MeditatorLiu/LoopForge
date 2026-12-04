@@ -173,7 +173,8 @@ test("a partial role save preserves the failed row for retry and uses only saved
   await expect(
     host.locator(".dr-row").filter({ hasText: f.reviewer.name }),
   ).toContainText("空间设置已变化");
-  await host.getByRole("tab", { name: "报告", exact: true }).click();
+  await host.getByRole("tab", { name: "报告任务", exact: true }).click();
+  await host.getByRole("button", { name: "手动创建报告", exact: true }).click();
   await expect(
     host.getByLabel("校审人 " + f.writer.name, { exact: true }),
   ).toBeVisible();

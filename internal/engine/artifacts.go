@@ -32,6 +32,7 @@ func materializeInputs(workspace string, wf domain.WorkflowDefinition, node doma
 	}
 	prior := ancestors(wf, node.ID)
 	selected := latestInputArtifacts(run.Artifacts, sources, prior)
+	selected = append(selected, reportInputArtifacts(run)...)
 	var manifest strings.Builder
 	for _, artifact := range selected {
 		if artifact.Name == "repository-patch" {
@@ -103,6 +104,9 @@ func (e *Engine) loadHandoffText(run *domain.Run, wf domain.WorkflowDefinition, 
 // artifactInputRelPath is where an upstream artifact is mounted for the
 // consuming node, relative to the run workspace.
 func artifactInputRelPath(run domain.Run, artifact domain.Artifact) string {
+	if ref := run.WorkflowSnapshot.ReportContext; ref != nil && artifact.NodeID == "report-context" {
+		return ".agentflow/inputs/report-context/" + ref.SnapshotID + "/" + artifact.Path
+	}
 	segments := []string{".agentflow", "inputs", safePathSegment(nodeControlKey(run, artifact.NodeID))}
 	if artifact.RepositoryDir != "" {
 		segments = append(segments, safePathSegment(artifact.RepositoryDir))

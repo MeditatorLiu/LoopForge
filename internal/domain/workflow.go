@@ -37,6 +37,7 @@ type WorkflowRequirement struct {
 }
 
 type WorkflowNode struct {
+	ReportGate    string         `json:"reportGate,omitempty"`
 	KnowledgeRefs []KnowledgeRef `json:"knowledgeRefs,omitempty"`
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
@@ -144,7 +145,25 @@ type GroupSOPHandoff struct {
 	CreatedAt            time.Time `json:"createdAt"`
 }
 
+// ReportContextRef binds a report run to an immutable project snapshot. It is
+// supplied by report dispatch, never taken from a catalog definition.
+type ReportContextRef struct {
+	RerunFrom      string                       `json:"rerunFrom,omitempty"`
+	ProjectID      string                       `json:"projectId"`
+	ReportID       string                       `json:"reportId"`
+	SnapshotID     string                       `json:"snapshotId"`
+	ManifestSHA256 string                       `json:"manifestSha256"`
+	Executors      map[string]ReportExecutorPin `json:"executors"`
+}
+
+type ReportExecutorPin struct {
+	ExecutorID string `json:"executorId"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+}
+
 type WorkflowDefinition struct {
+	ReportContext     *ReportContextRef     `json:"reportContext,omitempty"`
 	GroupSOPHandoff   *GroupSOPHandoff      `json:"groupSopHandoff,omitempty"`
 	GroupCompletion   *GroupCompletion      `json:"groupCompletion,omitempty"`
 	GroupMembers      []string              `json:"groupMembers,omitempty"`

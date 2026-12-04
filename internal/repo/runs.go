@@ -2180,3 +2180,15 @@ func (r *RunsRepo) PutRunAtRevision(v domain.Run, revision int) error {
 	v.Revision++
 	return r.writeRun(v, revision)
 }
+
+// RunReportID looks up only the report binding from the immutable run snapshot.
+// Control checks must propagate storage failures before changing run state.
+func (r *RunsRepo) RunReportID(id string) (string, error) {
+	expr := "JSON_EXTRACT(snapshot, '$.reportContext.reportId')"
+	if r.isMySQL() {
+		expr = "JSON_UNQUOTE(" + expr + ")"
+	}
+	var result struct{ ReportID string }
+	err := r.DB.Table("runs").Select("COALESCE("+expr+", '') AS report_id").Where("id = ?", id).Scan(&result).Error
+	return result.ReportID, err
+}

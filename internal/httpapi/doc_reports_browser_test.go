@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -120,6 +121,11 @@ func runReportBrowser(t *testing.T, spec string) {
 		t.Fatal(err)
 	}
 	router := New(s, engine.New(s, runtime.NewManager(t.TempDir())), tracker.NewService(), "", "")
+	runReportSpec(t, router, spec)
+}
+
+func runReportSpec(t *testing.T, router http.Handler, spec string) {
+	t.Helper()
 	server := httptest.NewServer(router)
 	defer server.Close()
 	e2e, err := filepath.Abs("../../e2e")
@@ -153,7 +159,7 @@ func runReportBrowser(t *testing.T, spec string) {
 		t.Logf("browser screenshots: %s", outDir)
 	}
 	launchArgs := ""
-	if spec == "05-doc-reports.spec.mjs" || spec == "11-report-shell.spec.mjs" || spec == "12-report-editor.spec.mjs" {
+	if spec == "05-doc-reports.spec.mjs" || spec == "11-report-shell.spec.mjs" || spec == "12-report-editor.spec.mjs" || spec == "14-report-pipeline.spec.mjs" {
 		t.Setenv("DOC_REPORT_NETWORK_HTTP", "1")
 		launchArgs = `,args:["--host-resolver-rules=MAP loopforge-doc-report.test 127.0.0.1","--no-proxy-server"]`
 	}

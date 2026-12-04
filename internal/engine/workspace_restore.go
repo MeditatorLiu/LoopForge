@@ -46,6 +46,9 @@ func (e *Engine) WorkspaceRestoreStatus(id string) (domain.WorkspaceRestoreStatu
 // owns its DB lease until restoration and binding acknowledgement have finished;
 // closing an HTTP request cannot release it while the Runner is still working.
 func (e *Engine) StartWorkspaceRestore(id string) (domain.WorkspaceRestoreStatus, error) {
+	if err := e.checkGenericRunControl(id); err != nil {
+		return domain.WorkspaceRestoreStatus{}, err
+	}
 	run, ok := e.repo.RunState(id)
 	if !ok {
 		return domain.WorkspaceRestoreStatus{}, fmt.Errorf("run not found")

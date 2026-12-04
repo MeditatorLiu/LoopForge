@@ -122,6 +122,10 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 	wf.GroupMembers = nil
 	wf.SOPCheckpoint = nil
 	wf.GroupSOPHandoff = nil
+	wf.ReportContext, _ = ctx.Value(reportStartKey{}).(*domain.ReportContextRef)
+	if wf.ID == "report-ai-first" && wf.ReportContext == nil {
+		return domain.Run{}, ErrReportRunManaged
+	}
 	wf.GroupHistory = nil
 	if wf.Generic {
 		if strings.TrimSpace(executionContext.ProjectID) == "" {
@@ -239,7 +243,7 @@ func (e *Engine) startWorkflowDefinitionSeeded(ctx context.Context, wf domain.Wo
 		if err := e.requireProjectCredentialRunner(wf, executionContext.ExecutionRunnerID); err != nil {
 			return domain.Run{}, err
 		}
-		if executionContext.ResponsibleUserID > 0 {
+		if executionContext.ResponsibleUserID > 0 && wf.ReportContext == nil {
 			wf.ExecutorDefaults, _, err = e.planSOPExecutors(wf, executionContext, false)
 			if err != nil {
 				return domain.Run{}, err

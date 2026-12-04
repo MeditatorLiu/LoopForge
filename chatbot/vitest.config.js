@@ -14,6 +14,8 @@ export default mergeConfig(
       coverage: {
         provider: "v8",
         include: ["src/**/*.{js,jsx}"],
+        // Dev-only preview data for doc-reports-fixtures.html; not product code.
+        exclude: ["src/doc-reports/dev-fixtures/**"],
         reporter: ["text-summary", "text", "json-summary", "json"],
         reportsDirectory: "coverage",
         // Vitest 4 remaps V8 coverage with an AST-aware mapper. The same

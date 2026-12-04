@@ -48,19 +48,19 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
   const hub = cfg.base + '/#/reports/p/' + project.id;
   try {
     await Promise.all([admin.goto(hub), reader.goto(hub)]);
-    await admin.getByRole('tab', {name:'资料',exact:true}).click();
+    await admin.getByRole('tab', {name:'项目上下文',exact:true}).click();
     await admin.getByLabel('选择资料文件').setInputFiles(fileURLToPath(
       new URL('../../docs/ai-doc-platform/water-pilot/采样记录.txt', import.meta.url),
     ));
     await admin.getByRole('button', { name: '上传共享资料' }).click();
     await expect(admin.getByRole('link', { name: '采样记录.txt', exact: true })).toBeVisible();
     const [material] = await req(owner, 'GET', space + '/materials');
-    await reader.getByRole('tab', {name:'知识',exact:true}).click();
+    await reader.getByRole('tab', {name:'项目上下文',exact:true}).click();
     await choose(reader, '知识共享范围', '项目共享，需管理员批准');
     await reader.getByLabel('演练编校资料', { exact: true }).check();
     await reader.getByRole('button', { name: '保存知识绑定' }).click();
     await expect(reader.getByText('项目共享 · 待批准')).toBeVisible();
-    await admin.getByRole('tab', {name:'知识',exact:true}).click();
+    await admin.reload();
     await admin.getByRole('button', { name: '批准共享' }).click();
     await expect(admin.getByText('项目共享 · 已启用')).toBeVisible();
     const [binding] = await req(owner, 'GET', space + '/knowledge');
@@ -260,7 +260,7 @@ test('writer edits a controlled suggestion and reviewer chooses which comments t
       expect(proposed).toContain('[[cite:' + source.marker + ']]');
     }
     await reader.goto(hub);
-    await reader.getByRole('tab', {name:'知识',exact:true}).click();
+    await reader.getByRole('tab', {name:'项目上下文',exact:true}).click();
     await reader.getByRole('button', { name: '撤销绑定' }).click();
     await reader.locator('#confirmOkBtn').click();
     await expect(reader.getByText('项目共享 · 已撤销')).toBeVisible();

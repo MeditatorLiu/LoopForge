@@ -122,6 +122,7 @@ test("canonical routes open stored data; retired URLs and fragments cannot enter
     ]);
   expect(geometry[1]).toBe(390);
   await host.getByRole("link", { name: project.name }).click();
+  await host.getByRole("button", { name: "手动创建报告", exact: true }).click();
   const selector = host.getByRole("button", { name: /^报告模板：/ });
   await expect(selector).toHaveCSS("transition-duration", "0s");
   await selector.click();

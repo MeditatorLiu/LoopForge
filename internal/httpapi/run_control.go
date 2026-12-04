@@ -35,6 +35,8 @@ func (h *runsHandlers) runControlPayload(run domain.Run) gin.H {
 	mode, reason := "sop", ""
 	actions := []string{}
 	switch {
+	case run.WorkflowSnapshot.ReportContext != nil:
+		return gin.H{"mode": "report", "actions": []string{}, "reason": "请在业务报告中操作", "href": "#/reports/r/" + run.WorkflowSnapshot.ReportContext.ReportID}
 	case run.IsWorkspace():
 		mode = "workspace"
 		reason = "对话工作区按需使用，不执行 LOOP 节点"

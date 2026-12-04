@@ -313,6 +313,8 @@ test("project directory, queue, scoped creation and partial role save", async ()
   expect(writes.at(-1).body.enabled).toBe(false);
   v.unmount();
   v = view(<Project route={{ id: "p", tab: "" }} />);
+  await screen.findByRole("button", { name: "手动创建报告" });
+  await click("手动创建报告");
   await screen.findByText("创建报告");
   await fill("报告标题", "续篇");
   await choose("正式版来源", "已发布 · v1");

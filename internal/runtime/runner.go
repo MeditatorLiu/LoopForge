@@ -23,6 +23,11 @@ func (r *ExecutorRunner) Run(ctx context.Context, sb Sandbox, invocationID strin
 		options.BrowserMCP = nil
 	}
 	provider := providerForKind(ex.Kind)
+	if builtin, ok := provider.(interface {
+		RunWorkspace(context.Context, string, string, InvocationOptions, EventSink) (string, error)
+	}); ok {
+		return builtin.RunWorkspace(ctx, sb.Workspace(), prompt, options, sink)
+	}
 	if err := ProvisionMCPAssets(ctx, sb, sb.Workspace(), assets, sink); err != nil {
 		return "", err
 	}

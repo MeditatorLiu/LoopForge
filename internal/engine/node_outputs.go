@@ -298,7 +298,8 @@ func runnerArtifactInputs(wf domain.WorkflowDefinition, node domain.WorkflowNode
 	}
 	var manifest strings.Builder
 	var files []domain.RunnerInputFile
-	for _, artifact := range latestInputArtifacts(run.Artifacts, sources, ancestors(wf, node.ID)) {
+	selected := latestInputArtifacts(run.Artifacts, sources, ancestors(wf, node.ID))
+	for _, artifact := range append(selected, reportInputArtifacts(run)...) {
 		if artifact.Name == "repository-patch" {
 			if !sources[artifact.NodeID] {
 				continue

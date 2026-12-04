@@ -3,6 +3,9 @@ package repo
 import "time"
 
 type docReportRelease struct {
+	ReleasedByName        string    `gorm:"-" json:"releasedByName,omitempty"`
+	PipelineRunID         string    `gorm:"size:64" json:"pipelineRunId,omitempty"`
+	SignoffNote           string    `gorm:"type:text" json:"signoffNote,omitempty"`
 	ID                    string    `gorm:"size:64;primaryKey" json:"id"`
 	ReportID              string    `gorm:"size:64;uniqueIndex:uk_doc_report_releases_ver;uniqueIndex:uk_doc_report_releases_label" json:"reportId"`
 	ProjectID             string    `gorm:"size:64;index:idx_doc_report_releases_project" json:"projectId"`
@@ -46,6 +49,7 @@ type docReportComment struct {
 func (docReportComment) TableName() string { return "doc_report_comments" }
 
 type docReportMaterial struct {
+	Purpose     string     `gorm:"size:24" json:"purpose,omitempty"`
 	ID          string     `gorm:"size:64;primaryKey" json:"id"`
 	ProjectID   string     `gorm:"size:64;index:idx_doc_report_materials_scope" json:"projectId"`
 	ReportID    string     `gorm:"size:64;not null;default:'';index:idx_doc_report_materials_scope" json:"reportId"`

@@ -143,6 +143,8 @@ func (e *Engine) StartClaimLoop(ctx context.Context) {
 		ctx = context.Background()
 	}
 	go func() {
+		signoffs := time.NewTicker(15 * time.Second)
+		defer signoffs.Stop()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		e.ResumeInterruptedRuns()
@@ -151,6 +153,11 @@ func (e *Engine) StartClaimLoop(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			case <-signoffs.C:
+				if e.executes() {
+					e.reconcileReportSignoffs(ctx)
+				}
+				continue
 			case <-e.claimKick:
 			}
 			if !e.executes() {

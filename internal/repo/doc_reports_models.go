@@ -31,22 +31,23 @@ type docReportRole struct {
 func (docReportRole) TableName() string { return "doc_report_roles" }
 
 type DocReport struct {
-	ReleaseMajor        int       `gorm:"not null;default:0" json:"releaseMajor"`
-	ReleaseMinor        int       `gorm:"not null;default:0" json:"releaseMinor"`
-	LatestReleaseID     string    `gorm:"size:64;not null;default:''" json:"latestReleaseId"`
-	SeededFromReleaseID string    `gorm:"size:64;not null;default:''" json:"seededFromReleaseId"`
-	ArchivedFromState   string    `gorm:"size:24;not null;default:''" json:"archivedFromState"`
-	ID                  string    `gorm:"size:64;primaryKey" json:"id"`
-	ProjectID           string    `gorm:"size:64;index:idx_doc_reports_project_state;index:idx_doc_reports_project_updated" json:"projectId"`
-	Title               string    `gorm:"size:300" json:"title"`
-	State               string    `gorm:"size:24;index:idx_doc_reports_project_state" json:"state"`
-	StateVersion        int       `json:"stateVersion"`
-	StructureVersion    int       `json:"structureVersion"`
-	LastRevisionSeq     int       `json:"lastRevisionSeq"`
-	LatestRevisionID    string    `gorm:"size:64;not null;default:''" json:"latestRevisionId"`
-	CreatedBy           int64     `json:"createdBy"`
-	CreatedAt           time.Time `json:"createdAt"`
-	UpdatedAt           time.Time `gorm:"index:idx_doc_reports_project_updated" json:"updatedAt"`
+	Pipeline            map[string]any `gorm:"-" json:"pipeline,omitempty"`
+	ReleaseMajor        int            `gorm:"not null;default:0" json:"releaseMajor"`
+	ReleaseMinor        int            `gorm:"not null;default:0" json:"releaseMinor"`
+	LatestReleaseID     string         `gorm:"size:64;not null;default:''" json:"latestReleaseId"`
+	SeededFromReleaseID string         `gorm:"size:64;not null;default:''" json:"seededFromReleaseId"`
+	ArchivedFromState   string         `gorm:"size:24;not null;default:''" json:"archivedFromState"`
+	ID                  string         `gorm:"size:64;primaryKey" json:"id"`
+	ProjectID           string         `gorm:"size:64;index:idx_doc_reports_project_state;index:idx_doc_reports_project_updated" json:"projectId"`
+	Title               string         `gorm:"size:300" json:"title"`
+	State               string         `gorm:"size:24;index:idx_doc_reports_project_state" json:"state"`
+	StateVersion        int            `json:"stateVersion"`
+	StructureVersion    int            `json:"structureVersion"`
+	LastRevisionSeq     int            `json:"lastRevisionSeq"`
+	LatestRevisionID    string         `gorm:"size:64;not null;default:''" json:"latestRevisionId"`
+	CreatedBy           int64          `json:"createdBy"`
+	CreatedAt           time.Time      `json:"createdAt"`
+	UpdatedAt           time.Time      `gorm:"index:idx_doc_reports_project_updated" json:"updatedAt"`
 }
 
 func (DocReport) TableName() string { return "doc_reports" }
@@ -100,19 +101,21 @@ type docReportBlob struct {
 func (docReportBlob) TableName() string { return "doc_report_blobs" }
 
 type docReportRevision struct {
-	Title            string    `gorm:"size:300;not null;default:''" json:"title"`
-	ID               string    `gorm:"size:64;primaryKey" json:"id"`
-	ReportID         string    `gorm:"size:64;uniqueIndex:uk_doc_report_revisions_seq;index:idx_doc_report_revisions_report_created" json:"reportId"`
-	ProjectID        string    `gorm:"size:64" json:"projectId"`
-	Seq              int       `gorm:"uniqueIndex:uk_doc_report_revisions_seq" json:"seq"`
-	Label            string    `gorm:"size:32" json:"label"`
-	Kind             string    `gorm:"size:24" json:"kind"`
-	ContentHash      string    `gorm:"type:char(64)" json:"contentHash"`
-	ParentRevisionID string    `gorm:"size:64;not null;default:''" json:"parentRevisionId"`
-	ReviewID         string    `gorm:"size:64;not null;default:''" json:"reviewId"`
-	AuthorID         int64     `json:"authorId"`
-	Note             string    `gorm:"type:text" json:"note"`
-	CreatedAt        time.Time `gorm:"index:idx_doc_report_revisions_report_created" json:"createdAt"`
+	AuthorName       string         `gorm:"-" json:"authorName,omitempty"`
+	Provenance       map[string]any `gorm:"column:provenance_json;serializer:json;type:text" json:"provenance,omitempty"`
+	Title            string         `gorm:"size:300;not null;default:''" json:"title"`
+	ID               string         `gorm:"size:64;primaryKey" json:"id"`
+	ReportID         string         `gorm:"size:64;uniqueIndex:uk_doc_report_revisions_seq;index:idx_doc_report_revisions_report_created" json:"reportId"`
+	ProjectID        string         `gorm:"size:64" json:"projectId"`
+	Seq              int            `gorm:"uniqueIndex:uk_doc_report_revisions_seq" json:"seq"`
+	Label            string         `gorm:"size:32" json:"label"`
+	Kind             string         `gorm:"size:24" json:"kind"`
+	ContentHash      string         `gorm:"type:char(64)" json:"contentHash"`
+	ParentRevisionID string         `gorm:"size:64;not null;default:''" json:"parentRevisionId"`
+	ReviewID         string         `gorm:"size:64;not null;default:''" json:"reviewId"`
+	AuthorID         int64          `json:"authorId"`
+	Note             string         `gorm:"type:text" json:"note"`
+	CreatedAt        time.Time      `gorm:"index:idx_doc_report_revisions_report_created" json:"createdAt"`
 }
 
 func (docReportRevision) TableName() string { return "doc_report_revisions" }
@@ -147,11 +150,11 @@ type docReportReceipt struct {
 func (docReportReceipt) TableName() string { return "doc_report_idempotency" }
 
 func docReportModels() []any {
-	return []any{docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}, docReportRelease{}, docReportComment{}, docReportMaterial{}, DocReportBinding{}, DocReportSuggestion{}, docReportCitation{}, DocReportRSIRun{}, DocReportLearning{}}
+	return []any{reportPipeline{}, reportContextSnapshot{}, docReportSpace{}, docReportRole{}, DocReport{}, docReportParticipant{}, DocReportSection{}, docReportEvent{}, docReportBlob{}, docReportRevision{}, docReportReview{}, docReportReceipt{}, docReportRelease{}, docReportComment{}, docReportMaterial{}, DocReportBinding{}, DocReportSuggestion{}, docReportCitation{}, DocReportRSIRun{}, DocReportLearning{}}
 }
 func isDocReportModel(model any) bool {
 	switch model.(type) {
-	case docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt, docReportRelease, docReportComment, docReportMaterial, DocReportBinding, DocReportSuggestion, docReportCitation, DocReportRSIRun, DocReportLearning:
+	case reportPipeline, reportContextSnapshot, docReportSpace, docReportRole, DocReport, docReportParticipant, DocReportSection, docReportEvent, docReportBlob, docReportRevision, docReportReview, docReportReceipt, docReportRelease, docReportComment, docReportMaterial, DocReportBinding, DocReportSuggestion, docReportCitation, DocReportRSIRun, DocReportLearning:
 		return true
 	}
 	return false

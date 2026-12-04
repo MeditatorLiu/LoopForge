@@ -188,3 +188,61 @@ func TestDocReportSubmitPreconditions(t *testing.T) {
 	run("get", DocReportRequest{}, "")
 	run("patch", DocReportRequest{Title: &heading, ExpectedStateVersion: 3}, "project_archived")
 }
+
+// Native report redrafts freeze a human edit before starting the next attempt.
+// Manual submissions and reviewer edits retain their associated review round.
+func TestReportDetailRevisionRound(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	owner, report, sections := docReportFixture(t, s)
+	body := "保留人工备注"
+	if _, err = s.DocReportOperation(t.Context(), owner, "section", DocReportRequest{ReportID: report.ID, SectionID: sections[0].SectionID, BaseVersion: sections[0].Version, Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	project, ok := s.Project(report.ProjectID)
+	if !ok {
+		t.Fatal("fixture project missing")
+	}
+	w := reportWorkspace{tx: s.DB, actor: owner, project: project, report: report, pipeline: &reportPipeline{ReportID: report.ID, ProjectID: report.ProjectID}}
+	if _, err = w.freezeMergeBaseline(); err != nil {
+		t.Fatal(err)
+	}
+	baseline := w.report.LatestRevisionID
+	out, err := w.detail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := out.(map[string]any)
+	if detail["latestRevision"].(docReportRevision).ID != baseline || detail["openRound"] != nil {
+		t.Fatal("standalone edit must have a revision and no round")
+	}
+	if err = w.loadProjectRoles(); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.loadParticipants(); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.submit(DocReportRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	roundID := w.round.ID
+	checkRound := func() {
+		t.Helper()
+		out, err := w.detail()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := out.(map[string]any)
+		if d["openRound"].(docReportReview).ID != roundID || d["latestRevision"].(docReportRevision).ReviewID != roundID {
+			t.Fatal("manual revision did not return its review round")
+		}
+	}
+	checkRound()
+	if _, err = w.freeze("reviewer_edit", roundID, "人工校审修订", ""); err != nil {
+		t.Fatal(err)
+	}
+	checkRound()
+}
