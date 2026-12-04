@@ -19,6 +19,9 @@ export default defineConfig({
     port: 18769,
     proxy: {
       "/api": api,
+      "/boot.js": api,
+      "/i18n.js": api,
+      "/i18n-en.js": api,
       "/mcp": api,
       // Workspace IDE tab embeds the platform's vscode-web workbench.
       "/vscode.html": api,

@@ -63,7 +63,7 @@ func needsUTF8MB4Table(model any) bool {
 		return true
 	}
 	switch model.(type) {
-	case domain.BotInteraction, botPendingDraftRow, botClarifySessionRow, issueImageRow, knowledgeConnectorRow, knowledgeConnectorUsageRow, knowledgeDocumentUsageRow, knowledgeUsageEventRow:
+	case domain.BotInteraction, botPendingDraftRow, botClarifySessionRow, issueImageRow, knowledgeConnectorRow, knowledgeConnectorUsageRow, knowledgeDocumentUsageRow, knowledgeUsageEventRow, runArtifactRow:
 		return true
 	}
 	return false

@@ -32,7 +32,8 @@ func (e *Engine) bindReportRelay(opts *runtime.InvocationOptions, run domain.Run
 				req.Contract[len(req.Contract)-1].Schema = "loopforge.report.draft/v1"
 			}
 		}
-		_, files := runnerArtifactInputs(run.WorkflowSnapshot, node, run, true)
+		// Relay exposes only the current input manifest and does not reuse runner input files.
+		_, files, _ := runnerArtifactInputs(run.WorkflowSnapshot, node, run, true)
 		bodies := map[string]string{}
 		for _, f := range files {
 			a, ok := e.repo.Artifact(run.ID, f.ArtifactID)
